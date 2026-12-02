@@ -354,6 +354,14 @@ class SchemaDefinitions
                 'description' => 'Associazione interna studente ↔ repository GitHub per assignment'
             ],
 
+            'GITHUB_COLLABORATORS' => [
+                'columns' => [
+                    'id_collaboratore', 'username', 'data_creazione',
+                    'ultima_utilizzazione', 'id_utente'
+                ],
+                'description' => 'Storico dei collaboratori GitHub scelti dal docente'
+            ],
+
             'GITHUB_REPO_LOC_SNAPSHOTS' => [
                 'columns' => [
                     'id_snapshot',
@@ -465,6 +473,7 @@ class SchemaDefinitions
             'UDA_GRUPPI', 'UDA_PUBBLICAZIONI', 'STUDENTI',
             'STUDENTI_IDENTITA_ESTERNE', 'GRUPPI_STUDENTI',
             'STUDENTI_RISORSE_ESTERNE', 'GITHUB_ASSIGNMENT_STUDENT_LINKS',
+            'GITHUB_COLLABORATORS',
             'TEST_CLASSROOM_PUBBLICAZIONI', 'TEST_GRUPPI',
         ];
         if (!empty($columnsMap)) {

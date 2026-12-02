@@ -15,6 +15,7 @@ use App\Core\GitHubAssignmentService;
 use App\Core\GitHubAssignmentTeamService;
 use App\Core\GitHubAssignmentNameService;
 use App\Core\GitHubProjectService;
+use App\Core\GitHubCollaboratorRepository;
 use App\Core\TeachingGroupIntegrationRepository;
 use App\Core\TeachingGroupStudentService;
 use App\Core\ClasseVivaCapability;
@@ -107,6 +108,8 @@ if ($ghAuthed) {
     try { $orgs = $github->listOrganizations(); } catch (Throwable $e) {}
 }
 $formData = $_SESSION['github_assignment_form'] ?? [];
+$collaboratorRepository = new GitHubCollaboratorRepository($db, $userId);
+$collaboratorHistory = $collaboratorRepository->listForUser();
 
 // Valori iniziali ergonomici: quando non esiste una configurazione precedente
 // preseleziona la prima voce effettivamente disponibile in ogni catalogo.
@@ -190,6 +193,23 @@ function normalize_group_selection(mixed $raw): array {
     );
 }
 
+/** @return list<string> */
+function normalize_collaborator_selection(mixed $raw): array {
+    return GitHubCollaboratorRepository::normalizeList($raw);
+}
+
+/** @return list<string> */
+function posted_collaborators(mixed $json, mixed $fallback = []): array {
+    if (is_string($json) && trim($json) !== '') {
+        $decoded = json_decode($json, true, 512, JSON_THROW_ON_ERROR);
+        if (!is_array($decoded)) {
+            throw new Exception('La selezione dei collaboratori GitHub non è valida.');
+        }
+        return normalize_collaborator_selection($decoded);
+    }
+    return normalize_collaborator_selection($fallback);
+}
+
 /** @param list<string> $groupIds @param list<array<string,mixed>> $groups */
 function assert_groups_belong_to_uda(array $groupIds, array $groups): void {
     if ($groupIds === []) {
@@ -242,11 +262,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     try {
         Csrf::assertValid($_SESSION, $_POST['csrf_token'] ?? null);
 
+        if ($action === 'delete_collaborator_history') {
+            $collaboratorRepository->forget(trim((string)($_POST['username'] ?? '')));
+            header('Location: github_assignment_create.php?id_uda=' . urlencode($idUda));
+            exit;
+        }
+
         if ($action === 'prepare' || $action === 'load_roster') {
             $groupIds = normalize_group_selection($_POST['group_ids'] ?? ($_POST['group_id'] ?? []));
             $templateId = trim((string)($_POST['template_id'] ?? ''));
             $org = trim((string)($_POST['org'] ?? ''));
             $name = trim((string)($_POST['name'] ?? ''));
+            $collaborators = posted_collaborators(
+                $_POST['collaborators_json'] ?? null,
+                $_POST['collaborators'] ?? []
+            );
             $visibility = strtolower(trim((string)($_POST['visibility'] ?? 'private')));
             $projectEnabled = in_array(strtolower(trim((string)($_POST['add_project'] ?? ''))), ['1', 'true', 'on', 'yes'], true);
             $projectTemplateId = trim((string)($_POST['project_template_id'] ?? ''));
@@ -292,6 +322,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'project_enabled' => $projectEnabled,
                 'project_template_id' => $projectTemplateId,
                 'project_template' => $projectTemplate,
+                'collaborators' => $collaborators,
             ];
             $formData = $_SESSION['github_assignment_form'];
             $students = resolve_students_for_groups($config, $db, $userId, $groupIds, $emailTemplate, $emailDomain);
@@ -326,6 +357,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $org = trim((string)($_POST['org'] ?? $formData['org'] ?? ''));
+            $collaborators = posted_collaborators(
+                $_POST['collaborators_json'] ?? null,
+                $formData['collaborators'] ?? []
+            );
             $namePosted = trim((string)($_POST['name'] ?? ''));
             $name = $namePosted !== '' ? $namePosted : (string)($formData['name_template'] ?? $formData['name'] ?? '');
             $projectEnabled = in_array(strtolower(trim((string)($_POST['add_project'] ?? ($formData['project_enabled'] ?? '')))), ['1', 'true', 'on', 'yes'], true);
@@ -349,6 +384,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $formData['tipo_test'] = trim((string)($_POST['tipo_test'] ?? $formData['tipo_test'] ?? 'altro'));
             $formData['deadline'] = trim((string)($_POST['deadline'] ?? $formData['deadline'] ?? ''));
             $formData['note'] = trim((string)($_POST['note'] ?? $formData['note'] ?? ''));
+            $formData['collaborators'] = $collaborators;
             $modes = (array)($_POST['modes'] ?? []);
             $modeEmail = in_array('email', $modes, true);
             $modeClassroom = in_array('classroom', $modes, true);
@@ -436,6 +472,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $createdRepos = [];
             $projectRepositories = [];
             $repoCreationErrors = [];
+            $addCollaboratorsToRepository = static function (string $owner, string $repo, array $usernames) use ($github): void {
+                foreach ($usernames as $username) {
+                    $github->addCollaborator($owner, $repo, $username, 'push');
+                }
+            };
             $studentsById = [];
             foreach ($students as $student) {
                 $studentId = trim((string)($student['id_studente'] ?? ''));
@@ -477,6 +518,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         if ($repoUrl === '') {
                             throw new Exception('GitHub non ha restituito il collegamento alla repository.');
                         }
+                        $addCollaboratorsToRepository($org, $repoName, $collaborators);
                     } catch (Throwable $e) {
                         $repoCreationErrors[] = $repoName . ': ' . $e->getMessage();
                         break;
@@ -523,6 +565,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         if ($repoUrl === '') {
                             throw new Exception('GitHub non ha restituito il collegamento alla repository.');
                         }
+                        $addCollaboratorsToRepository($org, $repoName, $collaborators);
                     } catch (Throwable $e) {
                         $repoCreationErrors[] = $repoName . ': ' . $e->getMessage();
                         break;
@@ -614,6 +657,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'template_id' => $templateId,
                     'assignment_mode' => $assignmentMode,
                     'team_groups' => $teamGroups,
+                    'collaborators' => $collaborators,
+                    'collaborator_permission' => 'push',
                     'modalita_invito' => $modes,
                     'project' => [
                         'enabled' => $projectEnabled,
@@ -627,6 +672,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ], JSON_THROW_ON_ERROR),
             ]);
             (new GitHubAssignmentGroupRepository($db, $userId))->replaceForTest($idTest, $groupIds);
+            foreach ($collaborators as $collaborator) {
+                try {
+                    $collaboratorRepository->remember($collaborator);
+                } catch (Throwable $historyException) {
+                    error_log('Storico collaboratori GitHub non aggiornato: ' . $historyException->getMessage());
+                }
+            }
 
             $emailSent = 0; $emailFailed = 0;
             if ($modeEmail) {
@@ -751,6 +803,12 @@ if ($step === 'confirm') {
 $confirmNameTemplate = (string)($formData['name_template'] ?? $formData['name'] ?? '');
 $confirmStudentName = $nameService->containsStudentPlaceholder($confirmNameTemplate);
 $confirmVisibility = $nameService->effectiveVisibility((string)($formData['visibility'] ?? 'private'), $confirmStudentName);
+$selectedCollaborators = [];
+try {
+    $selectedCollaborators = normalize_collaborator_selection($formData['collaborators'] ?? []);
+} catch (Throwable) {
+    $selectedCollaborators = [];
+}
 ?>
 <!DOCTYPE html>
 <html lang="it">
@@ -769,6 +827,11 @@ $headerActions = '<a class="nav-link" href="uda_tests.php?id=' . urlencode($idUd
 $pageActions = '';
 include __DIR__ . '/partials/app_header.php';
 ?>
+<form method="post" id="delete-collaborator-history-form" class="d-none">
+    <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
+    <input type="hidden" name="action" value="delete_collaborator_history">
+    <input type="hidden" name="username" id="delete-collaborator-username" value="">
+</form>
 <div class="container mt-4">
 
     <?php if (!$ghAuthed): ?>
@@ -794,6 +857,7 @@ include __DIR__ . '/partials/app_header.php';
                     <input type="hidden" name="action" value="create">
                     <input type="hidden" name="assignment_mode" id="assignment-mode" value="single">
                     <input type="hidden" name="team_groups_json" id="team-groups-json" value="">
+                    <input type="hidden" name="collaborators_json" value="<?= h(\App\Core\Security\OutputEncoder::json($selectedCollaborators)) ?>">
                     <input type="hidden" name="add_project" value="<?= !empty($formData['project_enabled']) ? '1' : '0' ?>">
                     <input type="hidden" name="project_template_id" value="<?= h((string)($formData['project_template_id'] ?? '')) ?>">
                     <div class="col-12">
@@ -812,6 +876,14 @@ include __DIR__ . '/partials/app_header.php';
                             }
                             echo h(implode(', ', $confirmGroupNames));
                             ?>
+                        </div>
+                    </div>
+                    <div class="col-12">
+                        <div class="alert alert-light border mb-0">
+                            <i class="bi bi-person-plus"></i>
+                            <strong>Collaboratori fissi:</strong>
+                            <?= $selectedCollaborators === [] ? 'nessuno selezionato' : h(implode(', ', $selectedCollaborators)) ?>
+                            <span class="small d-block">Saranno aggiunti con permesso <code>push</code>. La rimozione dallo storico non modifica le repository già create.</span>
                         </div>
                     </div>
                     <div class="col-12">
@@ -893,6 +965,7 @@ include __DIR__ . '/partials/app_header.php';
                 <form method="post" id="assignment-config-form" class="row g-3">
                     <input type="hidden" name="csrf_token" value="<?= h($csrfToken) ?>">
                     <input type="hidden" name="action" value="load_roster">
+                    <input type="hidden" name="collaborators_json" id="collaborators-json" value="<?= h(\App\Core\Security\OutputEncoder::json($selectedCollaborators)) ?>">
                     <div class="col-md-6">
                         <label class="form-label">Gruppi didattici di destinazione</label>
                         <div id="group-selectors" class="vstack gap-2">
@@ -934,6 +1007,27 @@ include __DIR__ . '/partials/app_header.php';
                                 <option value="<?= h((string)($o['login'] ?? '')) ?>"<?= $selectedOrg === (string)($o['login'] ?? '') ? ' selected' : '' ?>><?= h((string)($o['login'] ?? '')) ?></option>
                             <?php endforeach; ?>
                         </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label for="collaborator-input" class="form-label">Docenti collaboratori</label>
+                        <div class="input-group">
+                            <input type="text" id="collaborator-input" class="form-control" maxlength="39" autocomplete="off" placeholder="username GitHub">
+                            <button type="button" class="btn btn-outline-primary" id="add-collaborator-button"><i class="bi bi-plus-circle"></i> Aggiungi</button>
+                        </div>
+                        <div id="collaborator-feedback" class="form-text" aria-live="polite">Seleziona uno username dallo storico o aggiungine uno nuovo.</div>
+                        <div id="selected-collaborators" class="d-flex flex-wrap gap-1 mt-2" aria-live="polite"></div>
+                        <div class="small text-muted mt-2 mb-1">Collaboratori usati in passato — clicca il tag per selezionarlo:</div>
+                        <div id="collaborator-history" class="d-flex flex-wrap gap-1">
+                            <?php if ($collaboratorHistory === []): ?>
+                                <span class="text-muted small">Nessuno username salvato.</span>
+                            <?php else: foreach ($collaboratorHistory as $historyItem): $historyUsername = (string)($historyItem['username'] ?? ''); ?>
+                                <span class="badge text-bg-light border d-inline-flex align-items-center gap-1 p-1">
+                                    <button type="button" class="btn btn-sm btn-link link-dark text-decoration-none p-0 collaborator-history-select" data-username="<?= h($historyUsername) ?>"><?= h($historyUsername) ?></button>
+                                    <button type="button" class="btn btn-sm btn-link link-danger text-decoration-none p-0 collaborator-history-delete" data-username="<?= h($historyUsername) ?>" aria-label="Dimentica <?= h($historyUsername) ?>" title="Rimuovi dallo storico, senza modificare le repository"><i class="bi bi-x-circle"></i></button>
+                                </span>
+                            <?php endforeach; endif; ?>
+                        </div>
+                        <div class="form-text">La selezione vale per le nuove repository dell’assignment. Il permesso applicato è <code>push</code>.</div>
                     </div>
                     <div class="col-12" id="project-template-options">
                         <?php $hasProjectTemplates = $initialProjectTemplates !== []; ?>
@@ -1068,6 +1162,7 @@ include __DIR__ . '/partials/app_header.php';
                         <input type="hidden" name="tipo_test" id="create-tipo-test" value="altro">
                         <input type="hidden" name="deadline" id="create-deadline" value="">
                         <input type="hidden" name="note" id="create-note" value="">
+                        <input type="hidden" name="collaborators_json" id="create-collaborators-json" value="<?= h(\App\Core\Security\OutputEncoder::json($selectedCollaborators)) ?>">
                         <div class="col-12">
                             <div class="form-check">
                                 <input class="form-check-input" type="checkbox" name="modes[]" value="email" id="modeEmail">
@@ -1472,6 +1567,92 @@ include __DIR__ . '/partials/app_header.php';
     if (orgSelect.value && initialProjects.length === 0) loadProjects(orgSelect.value);
 })();
 
+// Selezione e storico dei docenti collaboratori. La cancellazione agisce solo
+// sulla lista personale e non chiama mai l'API di rimozione da GitHub.
+(() => {
+    const configForm = document.getElementById('assignment-config-form');
+    const hidden = document.getElementById('collaborators-json');
+    const selectedContainer = document.getElementById('selected-collaborators');
+    const input = document.getElementById('collaborator-input');
+    const addButton = document.getElementById('add-collaborator-button');
+    const feedback = document.getElementById('collaborator-feedback');
+    if (!configForm || !hidden || !selectedContainer || !input || !addButton) return;
+
+    let selected = [];
+    try {
+        const initial = JSON.parse(hidden.value || '[]');
+        selected = Array.isArray(initial) ? initial.map(String).filter(Boolean) : [];
+    } catch (error) {
+        selected = [];
+    }
+    const valid = (username) => /^[A-Za-z0-9_.-]{1,39}$/.test(username);
+    const showFeedback = (message, danger = false) => {
+        if (!feedback) return;
+        feedback.textContent = message;
+        feedback.className = 'form-text' + (danger ? ' text-danger' : '');
+    };
+    const sync = () => {
+        hidden.value = JSON.stringify(selected);
+        window.githubSelectedCollaborators = () => [...selected];
+    };
+    const render = () => {
+        selectedContainer.replaceChildren();
+        selected.forEach((username) => {
+            const tag = document.createElement('span');
+            tag.className = 'badge text-bg-primary d-inline-flex align-items-center gap-1';
+            tag.textContent = username;
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'btn-close btn-close-white';
+            remove.style.fontSize = '0.55rem';
+            remove.setAttribute('aria-label', 'Rimuovi ' + username);
+            remove.addEventListener('click', () => {
+                selected = selected.filter((item) => item !== username);
+                sync();
+                render();
+                showFeedback('Collaboratore rimosso dalla selezione corrente.');
+            });
+            tag.appendChild(remove);
+            selectedContainer.appendChild(tag);
+        });
+        sync();
+    };
+    const add = (raw) => {
+        const username = String(raw || '').trim().toLowerCase();
+        if (!valid(username)) {
+            showFeedback('Inserisci uno username GitHub valido (1–39 caratteri, senza spazi).', true);
+            return false;
+        }
+        if (!selected.includes(username)) selected.push(username);
+        input.value = '';
+        render();
+        showFeedback('Collaboratore selezionato: ' + username + '.');
+        return true;
+    };
+    addButton.addEventListener('click', () => add(input.value));
+    input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            add(input.value);
+        }
+    });
+    document.querySelectorAll('.collaborator-history-select').forEach((button) => {
+        button.addEventListener('click', () => add(button.dataset.username || ''));
+    });
+    document.querySelectorAll('.collaborator-history-delete').forEach((button) => {
+        button.addEventListener('click', () => {
+            const username = button.dataset.username || '';
+            if (!username || !window.confirm('Dimenticare ' + username + ' dallo storico? Le repository già create non verranno modificate.')) return;
+            const form = document.getElementById('delete-collaborator-history-form');
+            const field = document.getElementById('delete-collaborator-username');
+            if (!form || !field) return;
+            field.value = username;
+            form.submit();
+        });
+    });
+    render();
+})();
+
 // Placeholder, anteprima concreta e vincoli tra modalità di assegnazione.
 (() => {
     const nameInput = document.getElementById('assignment-name');
@@ -1608,6 +1789,9 @@ include __DIR__ . '/partials/app_header.php';
             const target = document.getElementById(targetId);
             if (source && target) target.value = source.value || '';
         });
+        const collaborators = document.getElementById('collaborators-json');
+        const createCollaborators = document.getElementById('create-collaborators-json');
+        if (collaborators && createCollaborators) createCollaborators.value = collaborators.value || '[]';
         const projectFlag = document.getElementById('add-project');
         const createProjectFlag = document.getElementById('create-add-project');
         const projectSelect = document.getElementById('project-template-id');

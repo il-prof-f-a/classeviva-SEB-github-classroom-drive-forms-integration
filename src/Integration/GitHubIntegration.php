@@ -580,9 +580,15 @@ class GitHubIntegration implements GitHubProjectGatewayInterface
      * Aggiunge un collaboratore a un repository (assegnazione diretta).
      * Richiede un token con accesso admin al repo (es. org owner).
      */
-    public function addCollaborator($owner, $repo, $username)
+    public function addCollaborator($owner, $repo, $username, $permission = 'push')
     {
-        return $this->apiRequest('PUT', "/repos/{$owner}/{$repo}/collaborators/{$username}");
+        $permission = strtolower(trim((string)$permission));
+        if (!in_array($permission, ['pull', 'triage', 'push', 'maintain', 'admin'], true)) {
+            throw new \InvalidArgumentException('Permesso collaboratore GitHub non valido.');
+        }
+        return $this->apiRequest('PUT', "/repos/{$owner}/{$repo}/collaborators/{$username}", [
+            'permission' => $permission,
+        ]);
     }
 
     /**
