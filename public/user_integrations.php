@@ -25,7 +25,10 @@ use App\Integration\ClasseVivaAPI;
 use App\Integration\GoogleClassroomAPI;
 use App\Integration\GoogleFormsCatalog;
 use App\Core\NotificationManager;
+use App\Core\GitHubAppConfig;
+use App\Core\GitHubAuthorizationService;
 use App\Integration\GitHubIntegration;
+use App\Integration\GitHubAppTokenProvider;
 use Google\Client;
 use Google\Service\Classroom;
 use Google\Service\Drive;
@@ -302,6 +305,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['section'])) {
             } else {
                 $successMessage = 'Configurazione GitHub salvata.';
             }
+        } elseif ($section === 'github_app') {
+            $existingGithubAppConfig = $integrationManager->getConfig('github_app') ?? [];
+            $submittedGithubAppKey = trim((string)($_POST['github_app_private_key_pem'] ?? ''));
+            $githubAppConfigToSave = [
+                'enabled' => isset($_POST['github_app_enabled']) && $_POST['github_app_enabled'] === '1',
+                'app_id' => trim((string)($_POST['github_app_id'] ?? '')),
+                'installation_id' => trim((string)($_POST['github_app_installation_id'] ?? '')),
+                'private_key_pem' => $submittedGithubAppKey !== ''
+                    ? $submittedGithubAppKey
+                    : (string)($existingGithubAppConfig['private_key_pem'] ?? ''),
+            ];
+
+            $parsedGithubAppConfig = GitHubAppConfig::fromArray($githubAppConfigToSave);
+            $githubAppActive = $parsedGithubAppConfig !== null && $parsedGithubAppConfig->isEnabled();
+
+            if ($action === 'test') {
+                if (!$githubAppActive) {
+                    throw new Exception('Completa e attiva la configurazione GitHub App prima di eseguire il test.');
+                }
+                $githubAppGateway = new GitHubIntegration($config);
+                $githubAppAuth = new GitHubAuthorizationService(new GitHubAppTokenProvider());
+                $githubAppAuth->configureAppToken($githubAppGateway, $githubAppConfigToSave);
+                $installationRepositories = $githubAppGateway->listInstallationRepositories(1, 1);
+                $repositoryCount = (int)($installationRepositories['total_count'] ?? count((array)($installationRepositories['repositories'] ?? [])));
+                $integrationManager->saveConfig('github_app', $githubAppConfigToSave, $githubAppActive);
+                $successMessage = "Test GitHub App OK. Installation verificata. Repository visibili: {$repositoryCount}.";
+            } else {
+                $integrationManager->saveConfig('github_app', $githubAppConfigToSave, $githubAppActive);
+                $successMessage = $githubAppActive
+                    ? 'Configurazione GitHub App salvata e attiva.'
+                    : 'Configurazione GitHub App salvata e disattivata.';
+            }
         } elseif ($section === 'ai') {
             $aiProvider = trim($_POST['ai_provider'] ?? '');
             $existingAiConfig = $integrationManager->getConfig('ai') ?? [];
@@ -371,6 +406,7 @@ unset($classevivaConfig['token']);
 $googleConfig     = $integrationManager->getConfig('google');
 $mailConfig       = $integrationManager->getConfig('mail');
 $githubConfig     = $integrationManager->getConfig('github');
+$githubAppConfig  = $integrationManager->getConfig('github_app');
 $aiConfig         = $integrationManager->getConfig('ai');
 // Assicura che il token guard veda la config salvata
 $config['classeviva'] = array_merge($config['classeviva'] ?? [], $classevivaConfig ?? []);
@@ -383,6 +419,7 @@ $classevivaTokenState = ClasseVivaTokenGuard::getTokenState($config);
 
 // Stato autenticazione GitHub (OAuth session token o PAT)
 $config['github'] = array_merge($config['github'] ?? [], $githubConfig ?? []);
+$config['github_app'] = $githubAppConfig;
 $githubAuthUser = null;
 $githubAuthError = null;
 $githubIntegration = new GitHubIntegration($config);
@@ -494,6 +531,15 @@ $statusGoogleOk = !empty($googleConfig['drive_root_folder_id']) || !empty($googl
 $statusMailOk = !empty($mailConfig['smtp_host']) && !empty($mailConfig['from_address']);
 $statusAiOk = !empty($aiConfig['provider']) && !empty($aiConfig['api_key']);
 $statusGithubOk = !empty($githubConfig['client_id']) && !empty($githubConfig['client_secret']);
+$githubAppConfigError = null;
+$githubAppConfigured = false;
+try {
+    $parsedGithubAppConfig = GitHubAppConfig::fromArray($githubAppConfig);
+    $githubAppConfigured = $parsedGithubAppConfig !== null && $parsedGithubAppConfig->isEnabled();
+} catch (Throwable $e) {
+    $githubAppConfigError = 'Configurazione GitHub App incompleta o non valida.';
+}
+$statusGithubAppOk = $githubAppConfigured;
 
 $tabStatus = [
     'profile' => $statusProfileOk ? 'valid' : 'missing',
@@ -507,7 +553,7 @@ $tabStatus = [
     'ai' => $statusAiOk ? 'valid' : 'missing',
     'github' => ($statusGithubOk && $githubIsAuthenticated)
         ? 'valid'
-        : ($statusGithubOk ? 'warning' : 'missing'),
+        : ($statusGithubAppOk ? 'valid' : ($statusGithubOk ? 'warning' : 'missing')),
 ];
 
 $configurationIssue = !$classevivaTokenState['ready'] || !(!empty($googleTokenStatus['exists']) && !empty($googleTokenStatus['valid']) && !$googleMissingScopes);
@@ -1374,6 +1420,83 @@ $configurationHeaderClass = $configurationIssue ? 'bg-danger text-white' : 'bg-p
                                     Scopes richiesti: read:user, read:org, repo
                                 </p>
                             <?php endif; ?>
+                        </div>
+                    </div>
+
+                    <div class="card mb-3 border-primary">
+                        <div class="card-header bg-primary text-white">
+                            <h6 class="mb-0"><i class="bi bi-shield-lock"></i> GitHub App per gestione assignment</h6>
+                        </div>
+                        <div class="card-body">
+                            <p class="small mb-3">
+                                La GitHub App consente di creare repository, aggiungere collaboratori e gestire i membri
+                                dell’organizzazione senza dipendere dalla scadenza del token OAuth personale del docente.
+                                La chiave privata viene cifrata nel database e non viene mai mostrata dopo il salvataggio.
+                            </p>
+                            <?php if ($githubAppConfigError !== null): ?>
+                                <div class="alert alert-danger small">
+                                    <i class="bi bi-exclamation-triangle"></i>
+                                    <?= htmlspecialchars($githubAppConfigError, ENT_QUOTES, 'UTF-8') ?>
+                                </div>
+                            <?php elseif ($githubAppConfigured): ?>
+                                <div class="alert alert-success small">
+                                    <i class="bi bi-check-circle"></i>
+                                    GitHub App attiva per questa utenza.
+                                </div>
+                            <?php elseif (!empty($githubAppConfig)): ?>
+                                <div class="alert alert-warning small">
+                                    GitHub App salvata ma disattivata.
+                                </div>
+                            <?php endif; ?>
+                            <form method="POST" action="#github-section">
+                                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') ?>">
+                                <input type="hidden" name="section" value="github_app">
+                                <div class="row g-3">
+                                    <div class="col-md-6">
+                                        <label class="form-label">GitHub App ID</label>
+                                        <input type="text" name="github_app_id" class="form-control"
+                                               value="<?= htmlspecialchars((string)($githubAppConfig['app_id'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                               inputmode="numeric" autocomplete="off">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label class="form-label">Installation ID organizzazione</label>
+                                        <input type="text" name="github_app_installation_id" class="form-control"
+                                               value="<?= htmlspecialchars((string)($githubAppConfig['installation_id'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                               inputmode="numeric" autocomplete="off">
+                                    </div>
+                                    <div class="col-12">
+                                        <label class="form-label">Chiave privata PEM</label>
+                                        <textarea name="github_app_private_key_pem" class="form-control" rows="6"
+                                                  placeholder="Incolla la chiave privata PEM solo alla prima configurazione"
+                                                  autocomplete="off"></textarea>
+                                        <div class="form-text">
+                                            Lascia vuoto per mantenere la chiave già cifrata. Non incollarla in repository, ticket o messaggi.
+                                        </div>
+                                    </div>
+                                    <div class="col-12">
+                                        <div class="form-check">
+                                            <input class="form-check-input" type="checkbox" name="github_app_enabled"
+                                                   value="1" id="github_app_enabled"
+                                                <?= $githubAppConfigured ? 'checked' : '' ?>>
+                                            <label class="form-check-label" for="github_app_enabled">Usa GitHub App per le operazioni di gestione</label>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="d-flex gap-2 mt-3">
+                                    <button type="submit" name="action" value="save" class="btn btn-primary">
+                                        <i class="bi bi-save"></i> Salva GitHub App
+                                    </button>
+                                    <button type="submit" name="action" value="test" class="btn btn-outline-success">
+                                        <i class="bi bi-plug"></i> Testa installazione
+                                    </button>
+                                </div>
+                            </form>
+                            <div class="alert alert-light border mt-3 mb-0 small">
+                                Permessi minimi da assegnare all’App: <strong>Metadata</strong> in lettura,
+                                <strong>Contents</strong> in lettura, <strong>Administration</strong> e
+                                <strong>Members</strong> in scrittura; aggiungi i permessi Projects solo se usi i Project V2.
+                                Installa l’App sull’organizzazione e inserisci qui l’Installation ID di quella installazione.
+                            </div>
                         </div>
                     </div>
 
