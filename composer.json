@@ -22,7 +22,7 @@
     "google/apiclient": "^2.18",
     "guzzlehttp/guzzle": "^7.10",
     "monolog/monolog": "^2.11",
-    "phpmailer/phpmailer": "^7.0",
+    "phpmailer/phpmailer": "^7.4",
     "phpoffice/phpspreadsheet": "^1.30",
     "phpoffice/phpword": "^1.4",
     "smalot/pdfparser": "^2.12",
