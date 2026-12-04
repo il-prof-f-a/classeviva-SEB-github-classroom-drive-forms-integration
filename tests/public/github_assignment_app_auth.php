@@ -36,6 +36,9 @@ if (substr_count($source, '$githubManagement = new GitHubIntegration($config);')
 if (!str_contains($source, "if (!empty(\$config['github_app'] ?? []))")) {
     $failures[] = 'assenza config App non distinta da App configurata';
 }
+if (!preg_match('/if\s*\(!\$githubAppConfigured\)\s*\{\s*\$githubManagement\s*=\s*\$github;\s*\}/', $source)) {
+    $failures[] = 'App disabilitata senza fallback al client OAuth';
+}
 
 if ($failures !== []) {
     foreach ($failures as $failure) {

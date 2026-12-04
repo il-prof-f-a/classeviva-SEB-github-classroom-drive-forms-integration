@@ -50,6 +50,9 @@ foreach ([
         $failures[] = $message;
     }
 }
+if (!preg_match('/if\s*\(!\$githubAppConfigured\)\s*\{\s*\$githubManagement\s*=\s*\$github;\s*\}/', $assignments)) {
+    $failures[] = 'pagina assignment senza fallback OAuth quando App disabilitata';
+}
 
 if ($failures !== []) {
     foreach ($failures as $failure) {

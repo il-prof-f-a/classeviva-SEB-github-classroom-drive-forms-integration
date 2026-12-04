@@ -119,6 +119,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!empty($config['github_app'] ?? [])) {
                 $githubAppConfigured = (new GitHubAuthorizationService(new GitHubAppTokenProvider()))
                     ->configureAppToken($githubManagement, (array)$config['github_app']);
+                if (!$githubAppConfigured) {
+                    $githubManagement = $github;
+                }
             }
             $managementAuthenticated = $githubAppConfigured || $ghAuthed;
             // 1) Elimina le repository create per questo assignment (per prefisso).
