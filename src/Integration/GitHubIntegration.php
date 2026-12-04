@@ -600,6 +600,23 @@ class GitHubIntegration implements GitHubProjectGatewayInterface
     }
 
     /**
+     * Elenca i repository visibili all'installazione GitHub App corrente.
+     * Usato per verificare App e Installation ID senza esporre il token.
+     *
+     * @return array<string,mixed>
+     */
+    public function listInstallationRepositories(int $perPage = 100, int $page = 1): array
+    {
+        $perPage = max(1, min(100, $perPage));
+        $page = max(1, $page);
+        $response = $this->apiRequest('GET', '/installation/repositories', null, [
+            'per_page' => $perPage,
+            'page' => $page,
+        ]);
+        return is_array($response) ? $response : [];
+    }
+
+    /**
      * Verifica se un utente è membro attivo dell'organizzazione (ha accettato l'invito).
      */
     public function isOrgMember($org, $username): bool

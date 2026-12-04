@@ -635,6 +635,7 @@ $architectureTests = [
     'GitHub App config' => __DIR__ . '/domain/github_app_config.php',
     'GitHub App token provider' => __DIR__ . '/integration/github_app_token_provider.php',
     'GitHub App authorization service' => __DIR__ . '/integration/github_authorization_service.php',
+    'GitHub App installation API' => __DIR__ . '/integration/github_app_installation_api.php',
     'wizard catalog groups' => __DIR__ . '/public/wizard_catalog_groups.php',
     'legacy mapping banner' => __DIR__ . '/public/legacy_mapping_banner.php',
     'portal navigation cleanup' => __DIR__ . '/public/portal_navigation_cleanup.php',

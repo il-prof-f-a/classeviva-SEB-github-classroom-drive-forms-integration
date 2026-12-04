@@ -603,6 +603,13 @@ HTML;
             }
         }
 
+        // GitHub App per-utente: la chiave privata resta cifrata nel provider
+        // e viene caricata soltanto nella memoria della richiesta autenticata.
+        $githubAppCfg = $integrationManager->getConfig('github_app');
+        if (!empty($githubAppCfg)) {
+            $config['github_app'] = $githubAppCfg;
+        }
+
         // Mail / notifiche
         $mailCfg = $integrationManager->getConfig('mail');
         if (!empty($mailCfg)) {
