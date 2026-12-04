@@ -168,6 +168,10 @@ if (!is_array($test) || strtolower(trim((string)($test['piattaforma'] ?? ''))) !
     http_response_code(404);
     exit('Assignment GitHub non trovato.');
 }
+$githubAssignmentConfig = json_decode((string)($test['github_config_json'] ?? '{}'), true);
+$githubAssignmentOrg = is_array($githubAssignmentConfig)
+    ? trim((string)($githubAssignmentConfig['org'] ?? ''))
+    : '';
 
 $udaId = trim((string)($test['id_uda'] ?? ''));
 $successMessage = null;
@@ -223,6 +227,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
                 $seen[$idMap] = true;
                 $old = $existing[$idMap];
+                $oldRepo = trim((string)($old['student_repository_url'] ?? ''));
                 // I campi della tabella usano id_map come chiave per evitare
                 // che un riordinamento delle righe possa incrociare studenti
                 // e repository/email diversi.
@@ -230,6 +235,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $repoParts = $repoInput === '' ? null : github_assignment_edit_repo($repoInput);
                 if ($repoInput !== '' && $repoParts === null) {
                     throw new RuntimeException('La repository della riga ' . ($index + 1) . ' non è un URL GitHub valido.');
+                }
+                if ($repoParts !== null && $githubAssignmentOrg !== ''
+                    && strcasecmp($repoParts['owner'], $githubAssignmentOrg) !== 0) {
+                    $oldParts = github_assignment_edit_repo($oldRepo);
+                    $isUnchangedLegacyRepository = $oldParts !== null
+                        && strcasecmp($oldParts['owner'], $repoParts['owner']) === 0
+                        && strcasecmp($oldParts['repo'], $repoParts['repo']) === 0;
+                    // Un record storico già fuori org resta modificabile per
+                    // consentire correzioni di email/username; il vincolo si
+                    // applica quando la repo viene introdotta o spostata.
+                    if (!$isUnchangedLegacyRepository) {
+                        throw new RuntimeException(
+                            'La repository della riga ' . ($index + 1)
+                            . ' deve appartenere all’organizzazione GitHub dell’assignment ('
+                            . $githubAssignmentOrg . ').'
+                        );
+                    }
                 }
                 $repoUrl = $repoParts === null ? '' : 'https://github.com/' . $repoParts['owner'] . '/' . $repoParts['repo'];
                 $emailInput = trim((string)($emails[$idMap] ?? $emails[$index] ?? ''));
@@ -243,7 +265,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     throw new RuntimeException('Lo username GitHub della riga ' . ($index + 1) . ' non è valido.');
                 }
                 $oldUsername = trim((string)($old['github_username'] ?? ''));
-                $oldRepo = trim((string)($old['student_repository_url'] ?? ''));
                 $oldAcceptedAt = trim((string)($old['accepted_at'] ?? ''));
                 $needsCollaborator = $username !== '' && $repoParts !== null
                     && ($username !== $oldUsername || $repoUrl !== $oldRepo || $oldAcceptedAt === '');

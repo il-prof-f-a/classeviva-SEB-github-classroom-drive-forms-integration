@@ -11,6 +11,7 @@
 
 use App\Core\Database\DatabaseFactory;
 use App\Core\GitHubAssignmentGroupRepository;
+use App\Core\GitHubAssignmentAccessService;
 use App\Core\GitHubAssignmentService;
 use App\Core\GitHubAssignmentTeamService;
 use App\Core\GitHubAssignmentNameService;
@@ -59,9 +60,16 @@ $github = new GitHubIntegration($config);
 $github->loadTokenFromSession();
 $ghAuthed = $github->isAuthenticated();
 // Verifica che il token sia ancora valido (fresco): se getUser fallisce, il token è scaduto/revocato.
+$githubManagerLogin = '';
+$githubManagerId = '';
 if ($ghAuthed) {
     try {
-        $github->getUser();
+        $githubUser = $github->getUser();
+        $githubManagerLogin = strtolower(trim((string)($githubUser['login'] ?? '')));
+        $githubManagerId = trim((string)($githubUser['id'] ?? ''));
+        if ($githubManagerLogin === '' || $githubManagerId === '') {
+            $ghAuthed = false;
+        }
     } catch (Throwable $e) {
         $ghAuthed = false;
     }
@@ -472,6 +480,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $createdRepos = [];
             $projectRepositories = [];
             $repoCreationErrors = [];
+            $collaboratorIds = [];
+            $collaboratorIdMap = [];
+            $collaboratorLookupFailures = [];
+            foreach ($collaborators as $collaborator) {
+                try {
+                    $collaboratorProfile = $github->getUserByLogin($collaborator);
+                    $collaboratorId = trim((string)(is_array($collaboratorProfile) ? ($collaboratorProfile['id'] ?? '') : ''));
+                    if ($collaboratorId !== '') {
+                        $collaboratorIds[] = $collaboratorId;
+                        $collaboratorIdMap[strtolower(trim($collaborator))] = $collaboratorId;
+                    } else {
+                        $collaboratorLookupFailures[] = $collaborator;
+                    }
+                } catch (Throwable $ignored) {
+                    $collaboratorLookupFailures[] = $collaborator;
+                }
+            }
+            if ($collaboratorLookupFailures !== []) {
+                throw new Exception(
+                    'Non è stato possibile verificare su GitHub i co-docenti selezionati: '
+                    . implode(', ', $collaboratorLookupFailures)
+                    . '. Riprova dopo aver verificato gli username.'
+                );
+            }
+            $collaboratorIds = array_values(array_unique($collaboratorIds));
             $addCollaboratorsToRepository = static function (string $owner, string $repo, array $usernames) use ($github): void {
                 foreach ($usernames as $username) {
                     $github->addCollaborator($owner, $repo, $username, 'push');
@@ -624,9 +657,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ]);
             }
 
-            $teacherReposUrl = ($org !== '' && $prefix !== '')
-                ? 'https://github.com/search?q=' . urlencode("user:{$org} {$prefix} in:name") . '&type=repositories'
-                : '';
+            $teacherReposUrl = GitHubAssignmentAccessService::teacherRepositoriesUrl(
+                ['org' => $org, 'repo_prefix' => $prefix],
+                array_values(array_map(
+                    static fn(array $assignmentLink): string => (string)($assignmentLink['repo_url'] ?? ''),
+                    $links
+                ))
+            ) ?? '';
 
             $db->insertRow('TEST', [
                 'id_test' => $idTest,
@@ -650,6 +687,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'org' => $org,
                     'slug' => $slug,
                     'repo_prefix' => $prefix,
+                    'manager_login' => $githubManagerLogin,
+                    'manager_id' => $githubManagerId,
                     'name_template' => $name,
                     'name_context' => $sharedName,
                     'repository_visibility' => $repositoryVisibility,
@@ -658,6 +697,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'assignment_mode' => $assignmentMode,
                     'team_groups' => $teamGroups,
                     'collaborators' => $collaborators,
+                    'collaborator_ids' => $collaboratorIds,
+                    'collaborator_id_map' => $collaboratorIdMap,
                     'collaborator_permission' => 'push',
                     'modalita_invito' => $modes,
                     'project' => [

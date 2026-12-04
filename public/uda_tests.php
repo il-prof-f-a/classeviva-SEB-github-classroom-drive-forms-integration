@@ -10,6 +10,7 @@ $config = require_once __DIR__ . '/../bootstrap.php';
 
 use App\Core\ClassroomPublishState;
 use App\Core\Database\DatabaseFactory;
+use App\Core\GitHubAssignmentAccessService;
 use App\Core\GoogleTokenProvider;
 use App\Core\TeachingGroupIntegrationRepository;
 use App\Core\TeachingGroupRepository;
@@ -611,13 +612,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     if (empty($urlDocente) && strpos($urlStudenti, 'docs.google.com/forms') !== false && str_contains($urlStudenti, '/viewform')) {
                                         $urlDocente = str_replace('/viewform', '/edit', $urlStudenti);
                                     }
-                                    // Per gli assignment GitHub il link docente è il filtro repo su GitHub (org + prefisso).
+                                    // Per gli assignment GitHub il link docente è una ricerca GitHub
+                                    // limitata all'organizzazione e al prefisso comune dell'assignment.
                                     if ($piattaforma === 'github') {
                                         $ghCfg = json_decode((string)($test['github_config_json'] ?? '{}'), true);
-                                        $ghOrg = trim((string)(is_array($ghCfg) ? ($ghCfg['org'] ?? '') : ''));
-                                        $ghPrefix = trim((string)(is_array($ghCfg) ? ($ghCfg['repo_prefix'] ?? '') : ''));
-                                        if ($ghOrg !== '' && $ghPrefix !== '') {
-                                            $urlDocente = 'https://github.com/search?q=' . urlencode("user:{$ghOrg} {$ghPrefix} in:name") . '&type=repositories';
+                                        $githubRepositoryUrls = [];
+                                        foreach ($dbAdapter->findWhere('GITHUB_ASSIGNMENT_STUDENT_LINKS', [
+                                            'id_assignment' => (string)($test['id_test'] ?? ''),
+                                        ]) as $assignmentLink) {
+                                            if (is_array($assignmentLink)) {
+                                                $githubRepositoryUrls[] = (string)($assignmentLink['student_repository_url'] ?? '');
+                                            }
+                                        }
+                                        $githubTeacherUrl = GitHubAssignmentAccessService::teacherRepositoriesUrl(
+                                            is_array($ghCfg) ? $ghCfg : [],
+                                            $githubRepositoryUrls
+                                        );
+                                        if ($githubTeacherUrl !== null) {
+                                            $urlDocente = $githubTeacherUrl;
                                         }
                                     }
                                     ?>

@@ -39,6 +39,7 @@ $securityTests = [
     'header HTTP' => __DIR__ . '/security/http_headers.php',
     'egress integrazioni' => __DIR__ . '/security/integration_egress.php',
     'ambiente workflow Security checks' => __DIR__ . '/security/security_workflow_environment.php',
+    'manifest PWA pubblico' => __DIR__ . '/security/public_manifest_access.php',
 ];
 foreach ($securityTests as $label => $testFile) {
     exec($phpCommand . ' ' . escapeshellarg($testFile) . ' 2>&1', $securityOutput, $securityExitCode);
@@ -555,6 +556,7 @@ $architectureTests = [
     'student reference gateway id gruppo' => __DIR__ . '/domain/student_reference_gateway_id_gruppo.php',
     'student email resolver' => __DIR__ . '/domain/student_email_resolver.php',
     'github assignment service' => __DIR__ . '/domain/github_assignment_service.php',
+    'github assignment access' => __DIR__ . '/domain/github_assignment_access.php',
     'github assignment name service' => __DIR__ . '/domain/github_assignment_name_service.php',
     'github assignment editor service' => __DIR__ . '/domain/github_assignment_editor_service.php',
     'github collaborator repository' => __DIR__ . '/domain/github_collaborator_repository.php',
@@ -611,6 +613,7 @@ $architectureTests = [
     'github repository template validation' => __DIR__ . '/public/github_repo_templates_validation.php',
     'accept assignment personal code' => __DIR__ . '/public/accept_assignment_personal_code.php',
     'accept assignment email override' => __DIR__ . '/public/accept_assignment_email_override.php',
+    'github assignment teacher access' => __DIR__ . '/public/github_assignment_teacher_access.php',
     'github review provider-neutral' => __DIR__ . '/public/github_review_provider_neutral.php',
     'github review commit loc' => __DIR__ . '/public/github_review_commit_loc.php',
     'github review metadata' => __DIR__ . '/public/github_review_metadata.php',

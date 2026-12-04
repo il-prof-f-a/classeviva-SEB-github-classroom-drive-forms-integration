@@ -15,7 +15,7 @@
 # Il debug è controllato dal bootstrap e non viene mai attivato dal web server.
 
 # Nega file applicativi e directory private se il server superiore non lo fa.
-<FilesMatch "^(\.env|composer\.(json|lock)|.*\.(bak|db|sqlite|yaml|yml|json))$">
+<FilesMatch "^(?!manifest\.json$)(\.env|composer\.(json|lock)|.*\.(bak|db|sqlite|yaml|yml|json))$">
     Order allow,deny
     Deny from all
 </FilesMatch>
