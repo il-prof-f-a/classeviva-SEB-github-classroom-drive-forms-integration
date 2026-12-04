@@ -18,6 +18,7 @@
     "ext-xmlreader": "*",
     "ext-xmlwriter": "*",
     "ext-zip": "*",
+    "firebase/php-jwt": "^7.0",
     "google/apiclient": "^2.18",
     "guzzlehttp/guzzle": "^7.10",
     "monolog/monolog": "^2.11",
