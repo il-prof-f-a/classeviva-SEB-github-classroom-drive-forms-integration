@@ -35,7 +35,7 @@ La pagina **Template GitHub** permette di registrare nome, URL, linguaggio, cate
 
 La pagina **Gestione Assignment GitHub** riepiloga UDA, gruppo, organizzazione, studenti accettati/in attesa, data di creazione e repository. Il riepilogo è utile per controllare lo stato senza aprire ogni repository.
 
-La creazione dell’assignment può generare repository, inviti e scadenze su GitHub. Prima dell’invio controlla:
+La creazione dell’assignment può generare repository, inviti e scadenze su GitHub. Se il docente ha configurato una GitHub App nella pagina **Integrazioni Utente**, le operazioni di gestione usano il token temporaneo dell’installazione; l’OAuth personale resta per identità e Project V2. Prima dell’invio controlla:
 
 | Verifica | Perché |
 | --- | --- |

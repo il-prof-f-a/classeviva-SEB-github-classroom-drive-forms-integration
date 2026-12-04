@@ -18,6 +18,7 @@ La pagina **Integrazioni Utente** raggruppa le configurazioni in schede separate
 | Mail | Provider SMTP, host, porta, cifratura, username e mittente. | Salvataggio e invio di una email di test. |
 | AI | Provider, modello, chiave API e note. | Salvataggio e test del provider. |
 | GitHub | Account autenticato, OAuth client e secret mascherato. | Test, salvataggio o disconnessione. |
+| GitHub App | App ID, Installation ID e chiave privata PEM per-utente, mai ripresentata nell’HTML. | Test dell’installazione e gestione assignment senza dipendere dal token OAuth personale. |
 
 ### ClasseViva
 
@@ -30,6 +31,31 @@ Per una configurazione portabile usa variabili d’ambiente o il file locale ign
 Google può mostrare scadenza e scope del token oltre agli identificativi di cartella, Forms e modelli. La posta richiede normalmente una password applicativa con 2FA; il campo vuoto può significare “mantieni quella già salvata”. Per AI la chiave va mantenuta fuori dalla repository e il provider va scelto in base alle regole dell’istituto.
 
 Prima di usare la generazione AI controlla se il prompt contiene materiale didattico riservato o dati degli studenti. Prima di inviare una email di test controlla destinatario e mittente.
+
+### GitHub App per docente
+
+La sezione **GitHub App per gestione assignment** è separata dall’OAuth GitHub.
+Ogni docente inserisce il proprio **App ID**, l’**Installation ID** della App
+installata sull’organizzazione e la chiave privata PEM. Il provider per-utente
+è cifrato dal sistema; dopo il salvataggio il campo PEM resta vuoto per evitare
+che la chiave venga riproposta nel browser.
+
+La App deve avere, in base alle funzioni usate, **Metadata** in lettura,
+**Contents** in lettura, **Administration** in scrittura, **Members** in
+scrittura e **Projects** in scrittura solo per i Project V2. Prima di usarla:
+
+1. crea la GitHub App e genera la chiave privata;
+2. installala sull’organizzazione e limita i repository autorizzati;
+3. inserisci gli identificativi nella pagina Integrazioni;
+4. premi **Testa installazione**;
+5. crea l’assignment e controlla organizzazione e template.
+
+L’OAuth personale continua a servire per l’identità del docente e per i Project
+V2; il token App viene usato per repository, collaboratori e membri. Il token di
+installazione è temporaneo (massimo un’ora), vive solo nella richiesta corrente
+e non viene salvato. Non inserire chiave PEM, JWT o token App in `.env`, log,
+screenshot, issue o repository. Se il test fallisce, la configurazione non viene
+attivata; correggi permessi, installazione o chiave e riprova.
 
 ## Test integrazioni API
 

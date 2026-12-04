@@ -246,6 +246,41 @@ Il callback non è un parametro configurabile: l'applicazione lo deriva sempre d
 
 Client ID e Client Secret possono essere salvati per singolo utente dalla pagina **Integrazioni**. Non inserire mai client secret reali nei file tracciati da Git.
 
+### GitHub App per docente
+
+Per evitare che la creazione o l’accettazione degli assignment dipenda dalla
+scadenza del token OAuth personale, ogni docente può configurare una GitHub App
+installata nell’organizzazione. La configurazione è per-utente e viene salvata
+nel provider `github_app` cifrato dal sistema.
+
+1. In GitHub aprire **Settings → Developer settings → GitHub Apps → New GitHub App**.
+2. Creare l’App senza inserire segreti nel repository. Impostare almeno questi permessi:
+   - **Repository metadata**: lettura;
+   - **Contents**: lettura;
+   - **Administration**: scrittura, per creare e rimuovere repository;
+   - **Members**: scrittura, per gestire l’appartenenza all’organizzazione;
+   - **Projects**: scrittura solo se si usano i Project V2 degli assignment.
+3. Installare l’App sull’organizzazione e autorizzare i repository necessari. Annotare
+   l’**App ID** e l’**Installation ID** dell’installazione.
+4. Nella pagina **Integrazioni Utente → GitHub App per gestione assignment** inserire
+   App ID, Installation ID e la chiave privata PEM scaricata da GitHub. Lasciare
+   vuoto il campo PEM nei salvataggi successivi per mantenere la chiave già cifrata.
+5. Premere **Testa installazione** prima di creare nuovi assignment.
+
+L’OAuth personale resta disponibile per identificare l’account del docente,
+leggere le organizzazioni e mantenere l’identità necessaria ai Project V2. La
+GitHub App viene usata per le operazioni mutative sugli assignment: creazione e
+cancellazione delle repository, aggiunta dei collaboratori e gestione dei membri.
+Gli assignment storici senza `teacher_auth_mode=github_app` continuano a usare
+il fallback cifrato precedente.
+
+La chiave privata viene cifrata nel database e non viene mostrata nell’HTML. Il
+token di installazione viene generato solo in memoria per la richiesta corrente,
+non viene scritto in sessione o nel database e ha durata massima di un’ora.
+Non copiare mai chiave PEM, JWT o installation token in `.env`, log, issue,
+screenshot o repository. Per ruotare la chiave, generare una nuova chiave
+nell’App, aggiornarla nella pagina Integrazioni e ripetere il test.
+
 ### Project template per gli assignment
 
 La pagina **Template GitHub** mostra, oltre ai repository template, i ProjectV2
