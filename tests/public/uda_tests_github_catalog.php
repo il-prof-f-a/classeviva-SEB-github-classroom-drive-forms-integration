@@ -42,6 +42,21 @@ $require(str_contains($source, "name = 'github_assignment_id'"), 'hidden github_
 // Il picker catalogo è incluso (stesso componente del wizard).
 $require(str_contains($source, 'catalog-picker.js'), 'catalog-picker.js non incluso');
 
+// Ogni scheda deve ricevere l'adapter DB per caricare i repository GitHub
+// dell'assignment; la vista "Tutti i Test" mantiene le ancore.
+$require(
+    preg_match('/function\s+renderTestCards\(\$tests,\s*\$dbAdapter,\s*\$withAnchors\s*=\s*false\)/', $source) === 1,
+    'renderTestCards non riceve dbAdapter'
+);
+foreach ([
+    "renderTestCards(\$testPerTipo['prerequisiti'], \$dbAdapter);",
+    "renderTestCards(\$testPerTipo['intermedio'], \$dbAdapter);",
+    "renderTestCards(\$testPerTipo['finale'], \$dbAdapter);",
+    "renderTestCards(\$tests, \$dbAdapter, true);",
+] as $call) {
+    $require(str_contains($source, $call), 'chiamata renderTestCards incompleta: ' . $call);
+}
+
 if ($failures !== []) {
     foreach ($failures as $failure) {
         fwrite(STDERR, "FAIL: {$failure}

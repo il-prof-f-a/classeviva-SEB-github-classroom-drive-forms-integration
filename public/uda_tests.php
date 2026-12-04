@@ -519,7 +519,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             }
 
-            function renderTestCards($tests, $withAnchors = false) {
+            function renderTestCards($tests, $dbAdapter, $withAnchors = false) {
                 global $testBadges, $udaGroups, $uda;
 
                 if (empty($tests)) {
@@ -768,27 +768,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <div class="tab-pane fade" id="prerequisiti">
                 <h4 class="mb-3">Test Prerequisiti</h4>
                 <p class="text-muted">Valutazione delle conoscenze di base degli studenti prima di iniziare l'UDA.</p>
-                <?php renderTestCards($testPerTipo['prerequisiti']); ?>
+                <?php renderTestCards($testPerTipo['prerequisiti'], $dbAdapter); ?>
             </div>
 
             <!-- Tab Intermedi -->
             <div class="tab-pane fade" id="intermedi">
                 <h4 class="mb-3">Test Intermedi</h4>
                 <p class="text-muted">Verifiche formative durante lo svolgimento dell'UDA.</p>
-                <?php renderTestCards($testPerTipo['intermedio']); ?>
+                <?php renderTestCards($testPerTipo['intermedio'], $dbAdapter); ?>
             </div>
 
             <!-- Tab Finali -->
             <div class="tab-pane fade" id="finali">
                 <h4 class="mb-3">Test Finali</h4>
                 <p class="text-muted">Valutazione sommativa al termine dell'UDA.</p>
-                <?php renderTestCards($testPerTipo['finale']); ?>
+                <?php renderTestCards($testPerTipo['finale'], $dbAdapter); ?>
             </div>
 
             <!-- Tab Tutti -->
             <div class="tab-pane fade show active" id="tutti">
                 <h4 class="mb-3">Tutti i Test</h4>
-                <?php renderTestCards($tests, true); ?>
+                <?php renderTestCards($tests, $dbAdapter, true); ?>
             </div>
         </div>
     </div>
