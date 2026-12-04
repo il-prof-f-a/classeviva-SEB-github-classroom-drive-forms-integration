@@ -18,7 +18,9 @@ use App\Core\TeachingGroupIntegrationRepository;
 use App\Core\TeachingGroupStudentService;
 use App\Core\Security\Authorization;
 use App\Core\Security\Csrf;
+use App\Core\GitHubAuthorizationService;
 use App\Integration\GitHubIntegration;
+use App\Integration\GitHubAppTokenProvider;
 use App\Integration\GoogleClassroomAPI;
 use App\Integration\ClasseVivaAPI;
 
@@ -35,6 +37,11 @@ $csrfToken = Csrf::token($_SESSION);
 
 $github = new GitHubIntegration($config);
 $github->loadTokenFromSession();
+$githubManagement = $github;
+$githubAppConfigured = false;
+if (!empty($config['github_app'] ?? [])) {
+    $githubManagement = new GitHubIntegration($config);
+}
 $ghAuthed = $github->isAuthenticated();
 
 $filterUda = trim((string)($_GET['id_uda'] ?? ''));
@@ -109,17 +116,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $prefix = (string)($cfg['repo_prefix'] ?? GitHubAssignmentService::repoPrefix((string)($test['nome'] ?? '')));
 
         if ($action === 'delete_assignment') {
+            if (!empty($config['github_app'] ?? [])) {
+                $githubAppConfigured = (new GitHubAuthorizationService(new GitHubAppTokenProvider()))
+                    ->configureAppToken($githubManagement, (array)$config['github_app']);
+            }
+            $managementAuthenticated = $githubAppConfigured || $ghAuthed;
             // 1) Elimina le repository create per questo assignment (per prefisso).
             $deletedRepos = 0;
-            if ($ghAuthed && $org !== '' && $prefix !== '') {
+            if ($managementAuthenticated && $org !== '' && $prefix !== '') {
                 try {
-                    foreach ($github->listOrgRepositories($org) as $repo) {
+                    foreach ($githubManagement->listOrgRepositories($org) as $repo) {
                         $name = (string)($repo['name'] ?? '');
                         if ($name === '' || strpos($name, $prefix) !== 0) {
                             continue;
                         }
                         try {
-                            $github->deleteRepository($org, $name);
+                            $githubManagement->deleteRepository($org, $name);
                             $deletedRepos++;
                         } catch (Throwable $e) {
                             // continua

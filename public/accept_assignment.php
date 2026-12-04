@@ -23,6 +23,7 @@ require_once '../bootstrap.php';
 use App\Core\Database\DatabaseFactory;
 use App\Core\GitHubAssignmentAccessService;
 use App\Core\GitHubAssignmentService;
+use App\Core\GitHubAuthorizationService;
 use App\Core\Security\Csrf;
 use App\Core\Security\PublicError;
 use App\Core\TeachingGroupIntegrationRepository;
@@ -30,6 +31,7 @@ use App\Core\TeachingGroupStudentService;
 use App\Core\UserIntegrationManager;
 use App\Integration\ClasseVivaAPI;
 use App\Integration\GitHubIntegration;
+use App\Integration\GitHubAppTokenProvider;
 use App\Integration\GoogleClassroomAPI;
 use App\Utils\EncryptionHelper;
 
@@ -109,6 +111,7 @@ $org = '';
 $groupId = '';
 $ownerId = '';
 $teacherToken = '';
+$teacherAppConfig = [];
 
 if ($code !== '') {
     $links = $db->findWhere('GITHUB_ASSIGNMENT_STUDENT_LINKS', ['acceptance_code' => $code]);
@@ -153,6 +156,7 @@ if ($test !== null && $error === null) {
                 $config['github']['client_id'] = (string)$ghCfg['client_id'];
                 $config['github']['client_secret'] = (string)($ghCfg['client_secret'] ?? '');
             }
+            $teacherAppConfig = $uim->getConfig('github_app');
             $googleCfg = $uim->getConfig('google');
             if (!empty($googleCfg['token']) && is_array($googleCfg['token'])) {
                 $config['google']['oauth_token'] = $googleCfg['token'];
@@ -363,17 +367,28 @@ if ($github->isAuthenticated() && $error === null) {
                         $error = PublicError::message($e, 'github acceptance');
                     }
                     if ($error === null) {
-                        if ($teacherToken === '') {
-                            $error = "Token docente non disponibile. Il docente deve ricreare l'assignment.";
-                        } elseif ($org === '') {
-                            $error = 'Organizzazione GitHub non configurata per questo assignment.';
+                        $teacherAuthMode = trim((string)($cfg['teacher_auth_mode'] ?? 'oauth_legacy'));
+                        $teacher = new GitHubIntegration($config);
+                        $teacherAuthorized = false;
+                        if ($teacherAuthMode === 'github_app') {
+                            $teacherAuthorized = (new GitHubAuthorizationService(new GitHubAppTokenProvider()))
+                                ->configureAppToken($teacher, $teacherAppConfig);
+                            if (!$teacherAuthorized) {
+                                $error = 'Configurazione GitHub App del docente non disponibile.';
+                            }
+                        } elseif ($teacherToken !== '') {
+                            $teacher->setAccessToken($teacherToken);
+                            $teacherAuthorized = true;
                         } else {
+                            $error = "Token docente non disponibile. Il docente deve ricreare l'assignment.";
+                        }
+                        if ($error === null && $org === '') {
+                            $error = 'Organizzazione GitHub non configurata per questo assignment.';
+                        } elseif ($error === null) {
                             [$owner, $repoName] = parse_repo($repoUrl);
                             if ($owner === '' || $repoName === '') {
                                 $error = 'URL repository non valido.';
                             } else {
-                                $teacher = new GitHubIntegration($config);
-                                $teacher->setAccessToken($teacherToken);
                                 $teacher->addOrgMember($org, $username);
                                 $teacher->addCollaborator($owner, $repoName, $username);
                                 // id_map può essere NULL nei link creati dalla pagina di creazione,

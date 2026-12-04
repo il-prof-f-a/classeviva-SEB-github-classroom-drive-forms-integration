@@ -8,6 +8,7 @@ use App\Core\Database\DatabaseFactory;
 use App\Core\GitHubAssignmentEditorService;
 use App\Core\GitHubAssignmentGroupRepository;
 use App\Core\GitHubAssignmentService;
+use App\Core\GitHubAuthorizationService;
 use App\Core\RuntimeStudentNameService;
 use App\Core\Security\Authorization;
 use App\Core\Security\Csrf;
@@ -15,6 +16,7 @@ use App\Core\TeachingGroupIntegrationRepository;
 use App\Core\TeachingGroupStudentService;
 use App\Integration\ClasseVivaAPI;
 use App\Integration\GitHubIntegration;
+use App\Integration\GitHubAppTokenProvider;
 use App\Integration\GoogleClassroomAPI;
 use App\Utils\EncryptionHelper;
 
@@ -67,6 +69,31 @@ function github_assignment_edit_token(array $test, array $config): string
     } catch (Throwable $e) {
         return '';
     }
+}
+
+function github_assignment_edit_gateway(array $test, array $config): GitHubIntegration
+{
+    $githubApi = new GitHubIntegration($config);
+    $assignmentConfig = json_decode((string)($test['github_config_json'] ?? '{}'), true);
+    $assignmentConfig = is_array($assignmentConfig) ? $assignmentConfig : [];
+    $teacherAuthMode = trim((string)($assignmentConfig['teacher_auth_mode'] ?? 'oauth_legacy'));
+
+    if ($teacherAuthMode === 'github_app') {
+        $appConfig = is_array($config['github_app'] ?? null) ? $config['github_app'] : [];
+        $configured = (new GitHubAuthorizationService(new GitHubAppTokenProvider()))
+            ->configureAppToken($githubApi, $appConfig);
+        if (!$configured) {
+            throw new RuntimeException('Configurazione GitHub App del docente non disponibile.');
+        }
+        return $githubApi;
+    }
+
+    $token = github_assignment_edit_token($test, $config);
+    if ($token === '') {
+        throw new RuntimeException('Token GitHub non disponibile: autorizza GitHub prima di sincronizzare un collaboratore.');
+    }
+    $githubApi->setAccessToken($token);
+    return $githubApi;
 }
 
 /** @return list<string> */
@@ -288,12 +315,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             if ($collaboratorRequests !== []) {
-                $token = github_assignment_edit_token($test, $config);
-                if ($token === '') {
-                    throw new RuntimeException('Token GitHub non disponibile: autorizza GitHub prima di sincronizzare un collaboratore.');
-                }
-                $githubApi = new GitHubIntegration($config);
-                $githubApi->setAccessToken($token);
+                $githubApi = github_assignment_edit_gateway($test, $config);
                 foreach ($collaboratorRequests as $request) {
                     try {
                         $githubApi->addCollaborator($request['owner'], $request['repo'], $request['username']);
