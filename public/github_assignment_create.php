@@ -17,6 +17,7 @@ use App\Core\GitHubAssignmentTeamService;
 use App\Core\GitHubAssignmentNameService;
 use App\Core\GitHubProjectService;
 use App\Core\GitHubCollaboratorRepository;
+use App\Core\GitHubAuthorizationService;
 use App\Core\TeachingGroupIntegrationRepository;
 use App\Core\TeachingGroupStudentService;
 use App\Core\ClasseVivaCapability;
@@ -25,6 +26,7 @@ use App\Core\Security\Authorization;
 use App\Core\Security\Csrf;
 use App\Core\Security\PublicError;
 use App\Integration\GitHubIntegration;
+use App\Integration\GitHubAppTokenProvider;
 use App\Integration\GoogleClassroomAPI;
 use App\Integration\ClasseVivaAPI;
 use App\Core\NotificationManager;
@@ -58,6 +60,14 @@ $csrfToken = Csrf::token($_SESSION);
 
 $github = new GitHubIntegration($config);
 $github->loadTokenFromSession();
+$githubManagement = $github;
+$githubAppConfigured = false;
+if (!empty($config['github_app'] ?? [])) {
+    // L'istanza OAuth resta dedicata all'identità del docente e ai Project V2;
+    // questa istanza viene autorizzata con il token App solo quando serve una
+    // mutazione dell'assignment.
+    $githubManagement = new GitHubIntegration($config);
+}
 $ghAuthed = $github->isAuthenticated();
 // Verifica che il token sia ancora valido (fresco): se getUser fallisce, il token è scaduto/revocato.
 $githubManagerLogin = '';
@@ -360,6 +370,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'create') {
             if (empty($formData)) throw new Exception('Dati mancanti. Ricomincia dalla selezione.');
             if (!$ghAuthed) throw new Exception('Autorizza GitHub prima di creare gli assignment.');
+            if (!empty($config['github_app'] ?? [])) {
+                $githubAppConfigured = (new GitHubAuthorizationService(new GitHubAppTokenProvider()))
+                    ->configureAppToken($githubManagement, (array)$config['github_app']);
+            }
             if ($requiresClasseVivaForGroups) {
                 ClasseVivaTokenGuard::requireToken($config);
             }
@@ -461,7 +475,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // GitHub consente POST /generate solo per repository marcati
             // esplicitamente come "Template repository". Verifichiamo prima
             // del batch per non creare assignment con link studenti vuoti.
-            $sourceRepository = $github->getRepository($tOwner, $tRepo);
+            $sourceRepository = $githubManagement->getRepository($tOwner, $tRepo);
             if (empty($sourceRepository['is_template'])) {
                 throw new Exception(
                     'Il repository sorgente non è configurato come template GitHub. '
@@ -485,7 +499,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $collaboratorLookupFailures = [];
             foreach ($collaborators as $collaborator) {
                 try {
-                    $collaboratorProfile = $github->getUserByLogin($collaborator);
+                    $collaboratorProfile = $githubManagement->getUserByLogin($collaborator);
                     $collaboratorId = trim((string)(is_array($collaboratorProfile) ? ($collaboratorProfile['id'] ?? '') : ''));
                     if ($collaboratorId !== '') {
                         $collaboratorIds[] = $collaboratorId;
@@ -505,9 +519,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
             }
             $collaboratorIds = array_values(array_unique($collaboratorIds));
-            $addCollaboratorsToRepository = static function (string $owner, string $repo, array $usernames) use ($github): void {
+            $addCollaboratorsToRepository = static function (string $owner, string $repo, array $usernames) use ($githubManagement): void {
                 foreach ($usernames as $username) {
-                    $github->addCollaborator($owner, $repo, $username, 'push');
+                    $githubManagement->addCollaborator($owner, $repo, $username, 'push');
                 }
             };
             $studentsById = [];
@@ -537,7 +551,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                     $repoName = GitHubAssignmentService::teamRepoName($expandedName, $teamIndex + 1, $usedCodes);
                     try {
-                        $created = $github->createRepositoryFromTemplate($tOwner, $tRepo, $repoName, $org, $expandedName, $private);
+                        $created = $githubManagement->createRepositoryFromTemplate($tOwner, $tRepo, $repoName, $org, $expandedName, $private);
                         // Registriamo subito il nome per poter tentare la pulizia
                         // anche se la risposta non contiene html_url.
                         $createdRepos[] = ['owner' => $org, 'repo' => $repoName];
@@ -584,7 +598,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $repoName = GitHubAssignmentService::repoName($expandedName, $usedCodes);
                     $acceptanceCode = GitHubAssignmentService::generateAcceptanceCode();
                     try {
-                        $created = $github->createRepositoryFromTemplate($tOwner, $tRepo, $repoName, $org, $expandedName, $private);
+                        $created = $githubManagement->createRepositoryFromTemplate($tOwner, $tRepo, $repoName, $org, $expandedName, $private);
                         // Registriamo subito il nome per poter tentare la pulizia
                         // anche se la risposta non contiene html_url.
                         $createdRepos[] = ['owner' => $org, 'repo' => $repoName];
@@ -612,7 +626,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // creazioni fallisce prima del salvataggio nel database.
                 foreach ($createdRepos as $createdRepo) {
                     try {
-                        $github->deleteRepository($createdRepo['owner'], $createdRepo['repo']);
+                        $githubManagement->deleteRepository($createdRepo['owner'], $createdRepo['repo']);
                     } catch (Throwable $ignored) {
                         // La causa originale è più utile all'utente; la pulizia
                         // viene comunque tentata per ogni repository riuscita.
@@ -633,7 +647,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 } catch (Throwable $projectException) {
                     foreach ($createdRepos as $createdRepo) {
                         try {
-                            $github->deleteRepository($createdRepo['owner'], $createdRepo['repo']);
+                            $githubManagement->deleteRepository($createdRepo['owner'], $createdRepo['repo']);
                         } catch (Throwable $ignored) {
                             error_log('[GitHub assignment] Cleanup repository fallita dopo errore Project: ' . $createdRepo['owner'] . '/' . $createdRepo['repo']);
                         }
@@ -665,6 +679,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ))
             ) ?? '';
 
+            $teacherAuthMode = $githubAppConfigured ? 'github_app' : 'oauth_legacy';
             $db->insertRow('TEST', [
                 'id_test' => $idTest,
                 'id_uda' => $idUda,
@@ -701,6 +716,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'collaborator_id_map' => $collaboratorIdMap,
                     'collaborator_permission' => 'push',
                     'modalita_invito' => $modes,
+                    'teacher_auth_mode' => $teacherAuthMode,
                     'project' => [
                         'enabled' => $projectEnabled,
                         'template_id' => $projectEnabled ? (string)($projectTemplate['id'] ?? '') : '',
@@ -709,7 +725,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'include_draft_issues' => false,
                         'instances' => $projectInstances,
                     ],
-                    'teacher_token' => EncryptionHelper::encrypt((string)($_SESSION['github_access_token'] ?? '')),
+                    'teacher_token' => $teacherAuthMode === 'oauth_legacy'
+                        ? EncryptionHelper::encrypt((string)($_SESSION['github_access_token'] ?? ''))
+                        : '',
                 ], JSON_THROW_ON_ERROR),
             ]);
             (new GitHubAssignmentGroupRepository($db, $userId))->replaceForTest($idTest, $groupIds);

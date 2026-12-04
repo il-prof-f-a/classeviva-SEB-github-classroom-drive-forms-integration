@@ -1,0 +1,47 @@
+<?php
+
+declare(strict_types=1);
+
+$file = dirname(__DIR__, 2) . '/public/github_assignment_create.php';
+$source = file_get_contents($file);
+$failures = [];
+if ($source === false) {
+    fwrite(STDERR, "FAIL: impossibile leggere github_assignment_create.php\n");
+    exit(1);
+}
+
+foreach ([
+    'use App\\Core\\GitHubAuthorizationService;' => 'servizio autorizzazione App non importato',
+    'use App\\Integration\\GitHubAppTokenProvider;' => 'provider token App non importato',
+    '$githubManagement = $github;' => 'client gestione con fallback OAuth assente',
+    'configureAppToken($githubManagement' => 'client gestione non configurato con installation token',
+    '$github->getUser()' => 'OAuth non usato per identità docente',
+    '$github->listOrganizations()' => 'OAuth non usato per lista organizzazioni',
+    'new GitHubProjectService($github)' => 'Project V2 non mantiene l’identità OAuth',
+    '$githubManagement->getRepository' => 'metadati template non spostati sul client gestione',
+    '$githubManagement->createRepositoryFromTemplate' => 'creazione repository non spostata sul client gestione',
+    '$githubManagement->addCollaborator' => 'aggiunta collaboratori non spostata sul client gestione',
+    '$githubManagement->deleteRepository' => 'cleanup repository non spostato sul client gestione',
+    "'teacher_auth_mode' => \$teacherAuthMode" => 'modalità autenticazione assignment non persistita',
+    "'teacher_token' => \$teacherAuthMode === 'oauth_legacy'" => 'teacher_token non limitato al fallback legacy',
+] as $needle => $message) {
+    if (!str_contains($source, $needle)) {
+        $failures[] = $message;
+    }
+}
+
+if (substr_count($source, '$githubManagement = new GitHubIntegration($config);') !== 1) {
+    $failures[] = 'client gestione App non separato dal client OAuth';
+}
+if (!str_contains($source, "if (!empty(\$config['github_app'] ?? []))")) {
+    $failures[] = 'assenza config App non distinta da App configurata';
+}
+
+if ($failures !== []) {
+    foreach ($failures as $failure) {
+        fwrite(STDERR, "FAIL: {$failure}\n");
+    }
+    exit(1);
+}
+
+fwrite(STDOUT, "PASS: creazione assignment con OAuth identità e GitHub App mutazioni verificata.\n");
