@@ -13,6 +13,9 @@ use App\Core\Security\DiagnosticsLogger;
  */
 class GitHubIntegration implements GitHubProjectGatewayInterface
 {
+    public const DEFAULT_SESSION_KEY = 'github_access_token';
+    public const PUBLIC_ASSIGNMENT_SESSION_KEY = 'github_public_assignment_access_token';
+
     private $clientId;
     private $clientSecret;
     private $redirectUri;
@@ -1163,22 +1166,24 @@ class GitHubIntegration implements GitHubProjectGatewayInterface
     /**
      * Salva il token in sessione
      */
-    public function saveTokenToSession($token)
+    public function saveTokenToSession($token, string $sessionKey = self::DEFAULT_SESSION_KEY)
     {
-        $_SESSION['github_access_token'] = $token;
+        $sessionKey = self::validateSessionKey($sessionKey);
+        $_SESSION[$sessionKey] = $token;
         $this->setAccessToken($token);
     }
 
     /**
      * Carica il token dalla sessione
      */
-    public function loadTokenFromSession()
+    public function loadTokenFromSession(string $sessionKey = self::DEFAULT_SESSION_KEY)
     {
-        // L'autenticazione GitHub usa esclusivamente il token OAuth di sessione
-        // (l'app "UDA system" approvata dall'organizzazione copre anche le API
-        // Classroom e le repository).
-        if (isset($_SESSION['github_access_token'])) {
-            $this->setAccessToken($_SESSION['github_access_token']);
+        $sessionKey = self::validateSessionKey($sessionKey);
+        // Il token pubblico degli assignment è isolato da quello del portale:
+        // un browser può avere un docente autenticato nel portale e uno
+        // studente autenticato sul link pubblico nello stesso momento.
+        if (isset($_SESSION[$sessionKey])) {
+            $this->setAccessToken($_SESSION[$sessionKey]);
             return true;
         }
         return false;
@@ -1187,10 +1192,21 @@ class GitHubIntegration implements GitHubProjectGatewayInterface
     /**
      * Revoca l'autenticazione
      */
-    public function logout()
+    public function logout(string $sessionKey = self::DEFAULT_SESSION_KEY)
     {
-        unset($_SESSION['github_access_token']);
-        unset($_SESSION['github_oauth_state']);
+        $sessionKey = self::validateSessionKey($sessionKey);
+        unset($_SESSION[$sessionKey]);
+        if ($sessionKey === self::DEFAULT_SESSION_KEY) {
+            unset($_SESSION['github_oauth_state']);
+        }
         $this->accessToken = null;
+    }
+
+    private static function validateSessionKey(string $sessionKey): string
+    {
+        if (!in_array($sessionKey, [self::DEFAULT_SESSION_KEY, self::PUBLIC_ASSIGNMENT_SESSION_KEY], true)) {
+            throw new \InvalidArgumentException('Chiave di sessione GitHub non valida.');
+        }
+        return $sessionKey;
     }
 }

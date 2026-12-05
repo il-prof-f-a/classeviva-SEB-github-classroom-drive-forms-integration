@@ -639,6 +639,7 @@ $architectureTests = [
     'GitHub App token provider' => __DIR__ . '/integration/github_app_token_provider.php',
     'GitHub App authorization service' => __DIR__ . '/integration/github_authorization_service.php',
     'GitHub App OAuth fallback' => __DIR__ . '/integration/github_authorization_fallback.php',
+    'GitHub public assignment OAuth session' => __DIR__ . '/integration/github_public_assignment_oauth_session.php',
     'GitHub mutation retry policy' => __DIR__ . '/integration/github_mutation_retry_policy.php',
     'GitHub App installation API' => __DIR__ . '/integration/github_app_installation_api.php',
     'GitHub App integrations UI' => __DIR__ . '/public/user_integrations_github_app.php',

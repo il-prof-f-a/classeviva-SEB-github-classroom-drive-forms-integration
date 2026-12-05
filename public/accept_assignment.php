@@ -98,6 +98,7 @@ function resolve_group_emails($db, array $config, string $groupId, string $owner
 
 $code = trim((string)($_GET['code'] ?? ''));
 $slug = trim((string)($_GET['assignment'] ?? ''));
+$oauthResume = trim((string)($_GET['oauth'] ?? '')) === 'complete';
 
 $db = DatabaseFactory::createWithInitialization($config, true);
 
@@ -176,18 +177,35 @@ if ($test !== null && $error === null) {
 }
 
 $github = new GitHubIntegration($config);
-$github->loadTokenFromSession();
-
-// Non usare cookie di login per saltare OAuth: un cookie contenente solo uno
-// username non dimostra l'identità GitHub e impedirebbe di riconoscere il
-// gestore o un co-docente prima del redirect alla lista repository.
 
 if (isset($_GET['logout'])) {
-    $github->logout();
+    $github->logout(GitHubIntegration::PUBLIC_ASSIGNMENT_SESSION_KEY);
+    unset(
+        $_SESSION['github_public_assignment_user'],
+        $_SESSION['github_public_assignment_oauth_state'],
+        $_SESSION['github_public_assignment_return_to'],
+        $_SESSION['github_public_assignment_client_id'],
+        $_SESSION['github_public_assignment_client_secret']
+    );
     $q = $code !== '' ? '?code=' . urlencode($code) : '?assignment=' . urlencode($slug);
     header('Location: accept_assignment.php' . $q);
     exit;
 }
+
+// Ogni apertura del link pubblico deve partire dall'account GitHub scelto per
+// questo assignment. Il token del portale e un token pubblico precedente non
+// possono determinare il redirect: il callback rientra con oauth=complete.
+if (!$oauthResume && ($code !== '' || $slug !== '')) {
+    $github->logout(GitHubIntegration::PUBLIC_ASSIGNMENT_SESSION_KEY);
+    unset(
+        $_SESSION['github_public_assignment_user'],
+        $_SESSION['github_public_assignment_oauth_state'],
+        $_SESSION['github_public_assignment_return_to'],
+        $_SESSION['github_public_assignment_client_id'],
+        $_SESSION['github_public_assignment_client_secret']
+    );
+}
+$github->loadTokenFromSession(GitHubIntegration::PUBLIC_ASSIGNMENT_SESSION_KEY);
 
 $csrfToken = Csrf::token($_SESSION);
 
@@ -370,13 +388,15 @@ if ($github->isAuthenticated() && $error === null) {
     }
 }
 
-$_SESSION['github_student_client_id'] = $config['github']['client_id'] ?? '';
-$_SESSION['github_student_client_secret'] = $config['github']['client_secret'] ?? '';
-
 $authUrl = '';
 if (!$github->isAuthenticated() && $error === null && ($code !== '' || $slug !== '')) {
     $returnTo = $code !== '' ? 'accept_assignment.php?code=' . urlencode($code) : 'accept_assignment.php?assignment=' . urlencode($slug);
+    $returnTo .= '&oauth=complete';
+    $_SESSION['github_public_assignment_client_id'] = (string)($config['github']['client_id'] ?? '');
+    $_SESSION['github_public_assignment_client_secret'] = (string)($config['github']['client_secret'] ?? '');
     $authUrl = $github->getAuthorizationUrl(null, $returnTo, 'read:user user:email');
+    $_SESSION['github_public_assignment_oauth_state'] = (string)($_SESSION['github_oauth_state'] ?? '');
+    $_SESSION['github_public_assignment_return_to'] = (string)($_SESSION['github_oauth_return_to'] ?? '');
 }
 ?>
 <!DOCTYPE html>

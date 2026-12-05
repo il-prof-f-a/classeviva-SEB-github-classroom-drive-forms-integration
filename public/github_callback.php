@@ -11,10 +11,12 @@ use App\Core\Security\PublicError;
 use App\Core\Security\LocalReturnUrl;
 
 // Verifica state per sicurezza CSRF
-$state = $_GET['state'] ?? null;
-$sessionState = $_SESSION['github_oauth_state'] ?? null;
+$state = trim((string)($_GET['state'] ?? ''));
+$publicSessionState = trim((string)($_SESSION['github_public_assignment_oauth_state'] ?? ''));
+$sessionState = trim((string)($_SESSION['github_oauth_state'] ?? ''));
+$isPublicAssignment = $publicSessionState !== '' && hash_equals($publicSessionState, $state);
 
-if (!$state || $state !== $sessionState) {
+if (!$isPublicAssignment && ($sessionState === '' || !hash_equals($sessionState, $state))) {
     die("Errore: State non valido. Possibile attacco CSRF.");
 }
 
@@ -30,9 +32,16 @@ if (!$code) {
 }
 
 try {
-    // Flusso studente: se le credenziali OAuth del docente non sono nel config
-    // (utente non loggato), le recupera dalla sessione impostata da accept_assignment.php.
-    if (empty($config['github']['client_id'] ?? null) && !empty($_SESSION['github_student_client_id'] ?? null)) {
+    if ($isPublicAssignment) {
+        // Il link pubblico usa le credenziali OAuth del docente che ha creato
+        // l'assignment, senza riutilizzare la configurazione/token del portale.
+        if (!empty($_SESSION['github_public_assignment_client_id'] ?? null)) {
+            $config['github']['client_id'] = (string)$_SESSION['github_public_assignment_client_id'];
+            $config['github']['client_secret'] = (string)($_SESSION['github_public_assignment_client_secret'] ?? '');
+        }
+    } elseif (empty($config['github']['client_id'] ?? null) && !empty($_SESSION['github_student_client_id'] ?? null)) {
+        // Compatibilità con il vecchio flusso pubblico già avviato prima della
+        // separazione della sessione assignment.
         $config['github']['client_id'] = (string)($_SESSION['github_student_client_id'] ?? '');
         $config['github']['client_secret'] = (string)($_SESSION['github_student_client_secret'] ?? '');
     }
@@ -43,23 +52,43 @@ try {
     // Scambia code per token
     $accessToken = $github->exchangeCodeForToken($code);
 
-    // Salva token in sessione
-    $github->saveTokenToSession($accessToken);
+    // Il token pubblico non deve mai sostituire quello OAuth del portale.
+    $github->saveTokenToSession(
+        $accessToken,
+        $isPublicAssignment
+            ? GitHubIntegration::PUBLIC_ASSIGNMENT_SESSION_KEY
+            : GitHubIntegration::DEFAULT_SESSION_KEY
+    );
 
     // Ottieni informazioni utente per conferma
     $github->setAccessToken($accessToken);
     $user = $github->getUser();
 
-    $_SESSION['github_user'] = [
+    $githubUser = [
         'login' => $user['login'],
         'name' => $user['name'],
         'avatar_url' => $user['avatar_url'],
         'email' => $user['email']
     ];
+    if ($isPublicAssignment) {
+        $_SESSION['github_public_assignment_user'] = $githubUser;
+    } else {
+        $_SESSION['github_user'] = $githubUser;
+    }
 
     // Redirect alla pagina di origine (se nota) per miglior UX
-    $returnTo = $_SESSION['github_oauth_return_to'] ?? null;
-    unset($_SESSION['github_oauth_return_to']);
+    if ($isPublicAssignment) {
+        $returnTo = $_SESSION['github_public_assignment_return_to'] ?? null;
+        unset(
+            $_SESSION['github_public_assignment_oauth_state'],
+            $_SESSION['github_public_assignment_return_to'],
+            $_SESSION['github_public_assignment_client_id'],
+            $_SESSION['github_public_assignment_client_secret']
+        );
+    } else {
+        $returnTo = $_SESSION['github_oauth_return_to'] ?? null;
+        unset($_SESSION['github_oauth_return_to']);
+    }
 
     $allowedScripts = array_map('basename', glob(__DIR__ . '/*.php') ?: []);
     $safeReturnTo = LocalReturnUrl::normalize(
