@@ -17,7 +17,7 @@ foreach ([
     'use App\\Core\\GitHubAuthorizationService;' => 'accept assignment non importa il servizio App',
     'use App\\Integration\\GitHubAppTokenProvider;' => 'accept assignment non importa il provider App',
     'if ($teacherAuthMode === \'github_app\')' => 'accept assignment non distingue assignment App da legacy',
-    'configureAppToken($teacher' => 'membership studente non usa il client App docente',
+    'configureAppTokenWithFallback($teacher' => 'accept assignment senza fallback al token OAuth docente',
     '$teacher->addOrgMember' => 'membership org non passa dal client docente',
     '$teacher->addCollaborator' => 'collaborator studente non passa dal client docente',
 ] as $needle => $message) {
@@ -31,7 +31,7 @@ if (str_contains($accept, '$github->addOrgMember') || str_contains($accept, '$gi
 
 foreach ([
     'function github_assignment_edit_gateway' => 'editor senza gateway App-aware',
-    'configureAppToken($githubApi' => 'editor non preferisce GitHub App',
+    'configureAppTokenWithFallback($githubApi' => 'editor senza fallback al token OAuth docente',
     'github_assignment_edit_token' => 'fallback token storico editor rimosso',
 ] as $needle => $message) {
     if (!str_contains($edit, $needle)) {
@@ -42,7 +42,7 @@ foreach ([
 foreach ([
     'use App\\Core\\GitHubAuthorizationService;' => 'pagina assignment senza servizio App',
     'use App\\Integration\\GitHubAppTokenProvider;' => 'pagina assignment senza provider App',
-    'configureAppToken($githubManagement' => 'delete assignment senza client App',
+    'configureAppTokenWithFallback($githubManagement' => 'delete assignment senza fallback OAuth docente',
     '$githubManagement->listOrgRepositories' => 'elenco repository delete non usa client App',
     '$githubManagement->deleteRepository' => 'delete repository non usa client App',
 ] as $needle => $message) {

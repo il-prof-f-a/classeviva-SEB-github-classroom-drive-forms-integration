@@ -538,10 +538,26 @@ class GitHubIntegration implements GitHubProjectGatewayInterface
      */
     public function listOrgRepositories($orgName, $type = 'all')
     {
-        return $this->apiRequest('GET', "/orgs/{$orgName}/repos", null, [
-            'type' => $type,
-            'per_page' => 100
-        ]);
+        $perPage = 100;
+        $page = 1;
+        $repositories = [];
+        do {
+            $pageRepositories = $this->apiRequest('GET', "/orgs/{$orgName}/repos", null, [
+                'type' => $type,
+                'per_page' => $perPage,
+                'page' => $page,
+            ]);
+            if (!is_array($pageRepositories)) {
+                break;
+            }
+            $repositories = array_merge($repositories, $pageRepositories);
+            if (count($pageRepositories) < $perPage) {
+                break;
+            }
+            $page++;
+        } while (true);
+
+        return $repositories;
     }
 
     /**
@@ -1064,7 +1080,9 @@ class GitHubIntegration implements GitHubProjectGatewayInterface
         }
 
         $attempts = 0;
-        $maxAttempts = 3;
+        // Il retry è sicuro solo per le letture: una mutazione potrebbe aver
+        // già prodotto effetti prima di un timeout o di una risposta 403/429.
+        $maxAttempts = strtoupper((string)$method) === 'GET' ? 3 : 1;
         $lastError = null;
 
         while ($attempts < $maxAttempts) {

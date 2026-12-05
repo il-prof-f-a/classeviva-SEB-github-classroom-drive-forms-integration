@@ -1417,7 +1417,7 @@ $configurationHeaderClass = $configurationIssue ? 'bg-danger text-white' : 'bg-p
                                     <i class="bi bi-github"></i> Autentica con GitHub
                                 </a>
                                 <p class="text-muted small mt-2 mb-0">
-                                    Scopes richiesti: read:user, read:org, repo
+                                    Scopes richiesti: read:user, read:org, repo, project
                                 </p>
                             <?php endif; ?>
                         </div>

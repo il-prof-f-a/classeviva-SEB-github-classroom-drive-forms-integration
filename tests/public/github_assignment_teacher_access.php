@@ -8,20 +8,39 @@ $createSource = file_get_contents($root . '/public/github_assignment_create.php'
 $udaTestsSource = file_get_contents($root . '/public/uda_tests.php') ?: '';
 $failures = [];
 
+if (!str_contains($acceptSource, '$emails = $github->getUserEmails();')) {
+    $failures[] = 'il flusso studente non legge le email GitHub';
+}
 foreach ([
-    'GitHubAssignmentAccessService::resolveRole' => 'il punto di ingresso non risolve il ruolo GitHub',
-    'GitHubAssignmentAccessService::teacherRepositoriesUrl' => 'il punto di ingresso non costruisce il link docente sicuro',
-    'if ($error === null) {' => 'il flusso studente non è protetto dalla diramazione del ruolo docente',
+    'use App\\Core\\GitHubAssignmentAccessService;' => 'il router non importa il resolver dei ruoli GitHub',
+    "\$githubUserId = trim((string)(\$user['id'] ?? ''));" => 'il router non legge l\'ID stabile dell\'utente GitHub',
+    'GitHubAssignmentAccessService::resolveRole' => 'il link studenti non risolve il ruolo docente/codocente',
+    'GitHubAssignmentAccessService::ROLE_MANAGER' => 'manca il ramo del docente assegnatario',
+    'GitHubAssignmentAccessService::ROLE_COLLABORATOR' => 'manca il ramo del codocente',
+    'GitHubAssignmentAccessService::teacherRepositoriesUrl' => 'il router non usa il generatore URL docente comune',
+    '$assignmentRole' => 'il router non conserva il ruolo dell\'utente GitHub',
 ] as $needle => $message) {
     if (!str_contains($acceptSource, $needle)) {
         $failures[] = $message;
     }
 }
-
 $rolePosition = strpos($acceptSource, 'GitHubAssignmentAccessService::resolveRole');
-$emailPosition = strpos($acceptSource, '$emails = $github->getUserEmails();');
-if ($rolePosition === false || $emailPosition === false || $rolePosition >= $emailPosition) {
-    $failures[] = 'il ruolo docente viene verificato dopo la lettura delle email studente';
+$studentEmailPosition = strpos($acceptSource, '$emails = $github->getUserEmails();');
+if ($rolePosition === false || $studentEmailPosition === false || $rolePosition > $studentEmailPosition) {
+    $failures[] = 'il controllo docente/codocente deve precedere il matching studente';
+}
+if (!str_contains($acceptSource, "if (\$slug !== '') {")) {
+    $failures[] = 'il flusso generico dell\'assignment non è presente';
+}
+if (!str_contains($acceptSource, "header('Location: ' . \$repoUrl);")) {
+    $failures[] = 'il flusso studente non redirige alla repository';
+}
+if (str_contains($acceptSource, '$portalUserId')
+    || str_contains($acceptSource, 'hash_equals($ownerId, $portalUserId)')) {
+    $failures[] = 'la sessione del portale può elevare uno studente al ruolo docente';
+}
+if (str_contains($acceptSource, "isset(\$_COOKIE['github_student_login'])")) {
+    $failures[] = 'un cookie non autenticato può bypassare il riconoscimento docente/co-docente';
 }
 if (!str_contains($createSource, "'manager_login' => \$githubManagerLogin")) {
     $failures[] = 'il login del gestore non viene salvato nella configurazione assignment';
@@ -35,9 +54,6 @@ foreach ([
         $failures[] = $message;
     }
 }
-if (!str_contains($acceptSource, 'teacherRepositoriesUrl($cfg, $repositoryUrls)')) {
-    $failures[] = 'il link docente non usa la ricerca GitHub dell’organizzazione';
-}
 if (!str_contains($udaTestsSource, 'teacherRepositoriesUrl(')) {
     $failures[] = 'la lista test UDA non rigenera il link docente dall’organizzazione e dal prefisso';
 }
@@ -49,4 +65,4 @@ if ($failures !== []) {
     exit(1);
 }
 
-fwrite(STDOUT, "PASS: integrazione accesso docente/co-docente assignment verificata.\n");
+fwrite(STDOUT, "PASS: link studenti separato dal redirect docente verificato.\n");

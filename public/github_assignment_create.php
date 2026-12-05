@@ -60,6 +60,7 @@ $csrfToken = Csrf::token($_SESSION);
 
 $github = new GitHubIntegration($config);
 $github->loadTokenFromSession();
+$oauthFallbackToken = trim((string)($_SESSION['github_access_token'] ?? ''));
 $githubManagement = $github;
 $githubAppConfigured = false;
 if (!empty($config['github_app'] ?? [])) {
@@ -165,7 +166,16 @@ if (!in_array($selectedOrg, $availableOrgLogins, true)) {
 $initialProjectTemplates = [];
 if ($ghAuthed && $selectedOrg !== '') {
     try {
-        $initialProjectTemplates = $github->listOrganizationProjectTemplates($selectedOrg);
+        $projectGateway = new GitHubIntegration($config);
+        $initialProjectTemplates = (new GitHubAuthorizationService(new GitHubAppTokenProvider()))
+            ->runReadWithAppFallback(
+                $projectGateway,
+                is_array($config['github_app'] ?? null) ? $config['github_app'] : [],
+                $oauthFallbackToken,
+                static function (GitHubIntegration $client) use ($selectedOrg): array {
+                    return $client->listOrganizationProjectTemplates($selectedOrg);
+                }
+            );
     } catch (Throwable $ignored) {
         $initialProjectTemplates = [];
     }
@@ -248,7 +258,7 @@ function assert_groups_belong_to_uda(array $groupIds, array $groups): void {
 }
 
 /** @return array<string,mixed>|null */
-function resolve_project_template(GitHubIntegration $github, bool $enabled, string $org, string $projectId): ?array {
+function resolve_project_template(array $config, string $oauthFallbackToken, bool $enabled, string $org, string $projectId): ?array {
     if (!$enabled) {
         return null;
     }
@@ -256,7 +266,15 @@ function resolve_project_template(GitHubIntegration $github, bool $enabled, stri
     if ($projectId === '') {
         throw new Exception('Seleziona un Project template oppure disattiva il flag Project.');
     }
-    foreach ($github->listOrganizationProjectTemplates($org) as $project) {
+    $projectGateway = new GitHubIntegration($config);
+    $projectTemplates = (new GitHubAuthorizationService(new GitHubAppTokenProvider()))
+        ->runReadWithAppFallback(
+            $projectGateway,
+            is_array($config['github_app'] ?? null) ? $config['github_app'] : [],
+            $oauthFallbackToken,
+            static fn(GitHubIntegration $client): array => $client->listOrganizationProjectTemplates($org)
+        );
+    foreach ($projectTemplates as $project) {
         if ((string)($project['id'] ?? '') === $projectId) {
             return $project;
         }
@@ -305,7 +323,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($templateId === '' || $org === '') {
                 throw new Exception('Gruppo, template e org sono obbligatori.');
             }
-            $projectTemplate = resolve_project_template($github, $projectEnabled, $org, $projectTemplateId);
+            $projectTemplate = resolve_project_template($config, $oauthFallbackToken, $projectEnabled, $org, $projectTemplateId);
             $tname = '';
             foreach ($templates as $t) { if ((string)$t['id_template'] === $templateId) { $tname = (string)($t['nome'] ?? ''); break; } }
             $gname = '';
@@ -372,7 +390,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!$ghAuthed) throw new Exception('Autorizza GitHub prima di creare gli assignment.');
             if (!empty($config['github_app'] ?? [])) {
                 $githubAppConfigured = (new GitHubAuthorizationService(new GitHubAppTokenProvider()))
-                    ->configureAppToken($githubManagement, (array)$config['github_app']);
+                    ->configureAppTokenWithFallback($githubManagement, (array)$config['github_app'], $oauthFallbackToken);
                 if (!$githubAppConfigured) {
                     $githubManagement = $github;
                 }
@@ -397,7 +415,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($templateId === '' || $org === '') {
                 throw new Exception('Template e org sono obbligatori.');
             }
-            $projectTemplate = resolve_project_template($github, $projectEnabled, $org, $projectTemplateId);
+            $projectTemplate = resolve_project_template($config, $oauthFallbackToken, $projectEnabled, $org, $projectTemplateId);
             $formData['name'] = $name;
             $formData['name_template'] = $name;
             $formData['org'] = $org;
@@ -728,8 +746,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'include_draft_issues' => false,
                         'instances' => $projectInstances,
                     ],
-                    'teacher_token' => $teacherAuthMode === 'oauth_legacy'
-                        ? EncryptionHelper::encrypt((string)($_SESSION['github_access_token'] ?? ''))
+                    // Fallback cifrato per l’accettazione studente se l’App
+                    // non fosse più disponibile dopo la creazione.
+                    'teacher_token' => $oauthFallbackToken !== ''
+                        ? EncryptionHelper::encrypt($oauthFallbackToken)
                         : '',
                 ], JSON_THROW_ON_ERROR),
             ]);

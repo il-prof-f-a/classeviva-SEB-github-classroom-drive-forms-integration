@@ -14,6 +14,8 @@ foreach ([
     'project' => 'manca il blocco project nella configurazione',
     'Nessun project template disponibile' => 'manca stato vuoto Project',
     'github_repo_templates.php' => 'manca link alla gestione template',
+    'function resolve_project_template(array $config, string $oauthFallbackToken' => 'validazione POST ProjectV2 senza contesto OAuth/App esplicito',
+    'runReadWithAppFallback' => 'validazione POST ProjectV2 senza fallback App -> OAuth',
 ] as $needle => $message) {
     if (!str_contains($source, $needle)) {
         $failures[] = $message;

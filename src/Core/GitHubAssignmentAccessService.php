@@ -17,6 +17,21 @@ final class GitHubAssignmentAccessService
     public const ROLE_COLLABORATOR = 'collaborator';
 
     /**
+     * Verifica se il login GitHub è già registrato sulla riga accettata dello
+     * studente. Un mapping persistito è più specifico del ruolo generale
+     * dell'assignment: se lo stesso account compare accidentalmente anche tra
+     * i responsabili, il link studenti deve comunque aprire la sua repository.
+     *
+     * @param array<string,mixed> $studentLink
+     */
+    public static function matchesAcceptedStudent(array $studentLink, string $githubLogin): bool
+    {
+        $storedLogin = self::normalizeLogin((string)($studentLink['github_username'] ?? ''));
+        $login = self::normalizeLogin($githubLogin);
+        return $storedLogin !== '' && $login !== '' && hash_equals($storedLogin, $login);
+    }
+
+    /**
      * @param array<string,mixed> $assignmentConfig
      */
     public static function resolveRole(string $githubLogin, array $assignmentConfig, ?string $githubUserId = null): ?string
@@ -42,14 +57,46 @@ final class GitHubAssignmentAccessService
         }
 
         $collaboratorIdMap = $assignmentConfig['collaborator_id_map'] ?? [];
-        if (is_array($collaboratorIdMap) && $login !== '' && array_key_exists($login, $collaboratorIdMap)) {
-            $storedId = trim((string)$collaboratorIdMap[$login]);
+        $normalizedCollaboratorIdMap = [];
+        $ambiguousCollaboratorLogins = [];
+        if (is_array($collaboratorIdMap)) {
+            foreach ($collaboratorIdMap as $storedLogin => $storedId) {
+                $normalizedStoredLogin = self::normalizeLogin((string)$storedLogin);
+                $normalizedStoredId = trim((string)$storedId);
+                if ($normalizedStoredLogin === '' || $normalizedStoredId === '') {
+                    continue;
+                }
+                if (isset($normalizedCollaboratorIdMap[$normalizedStoredLogin])
+                    && $normalizedCollaboratorIdMap[$normalizedStoredLogin] !== $normalizedStoredId) {
+                    // Due chiavi legacy che differiscono solo per maiuscole o
+                    // spazi non devono autorizzare in modo ambiguo.
+                    $ambiguousCollaboratorLogins[$normalizedStoredLogin] = true;
+                    continue;
+                }
+                $normalizedCollaboratorIdMap[$normalizedStoredLogin] = $normalizedStoredId;
+            }
+        }
+        if ($login !== '' && isset($ambiguousCollaboratorLogins[$login])) {
+            return null;
+        }
+        if ($login !== '' && array_key_exists($login, $normalizedCollaboratorIdMap)) {
+            $storedId = $normalizedCollaboratorIdMap[$login];
             if ($storedId !== '' && $userId !== '' && hash_equals($storedId, $userId)) {
                 return self::ROLE_COLLABORATOR;
             }
             // Un login già associato a un ID non può autenticarsi con un
             // account diverso, anche se lo username è rimasto uguale.
             return null;
+        }
+        // Se lo username è cambiato, l'ID stabile nella mappa resta
+        // sufficiente per riconoscere il co-docente. Questo è il caso
+        // principale per cui la mappa è stata introdotta.
+        if ($userId !== '') {
+            foreach ($normalizedCollaboratorIdMap as $storedId) {
+                if ($storedId !== '' && hash_equals($storedId, $userId)) {
+                    return self::ROLE_COLLABORATOR;
+                }
+            }
         }
 
         $collaboratorIds = $assignmentConfig['collaborator_ids'] ?? [];
@@ -70,7 +117,7 @@ final class GitHubAssignmentAccessService
         // hanno ancora identità stabili. I nuovi assignment falliscono in
         // creazione se GitHub non riesce a risolvere tutti i co-docenti, così
         // non si autorizza mai un account diverso dal solo username salvato.
-        if ($managerId !== '' || $collaboratorIds !== [] || (is_array($collaboratorIdMap) && $collaboratorIdMap !== [])) {
+        if ($managerId !== '' || $collaboratorIds !== [] || $normalizedCollaboratorIdMap !== []) {
             return null;
         }
         foreach ($collaborators as $collaborator) {

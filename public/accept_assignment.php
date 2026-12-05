@@ -178,19 +178,12 @@ if ($test !== null && $error === null) {
 $github = new GitHubIntegration($config);
 $github->loadTokenFromSession();
 
-// Cookie persistente: evita di richiedere l'accesso ogni volta.
-if (!$github->isAuthenticated() && isset($_COOKIE['github_student_login']) && $link !== null) {
-    $cookieLogin = (string)$_COOKIE['github_student_login'];
-    $repoUrl = trim((string)($link['student_repository_url'] ?? ''));
-    if ((string)($link['github_username'] ?? '') === $cookieLogin && $repoUrl !== '') {
-        header('Location: ' . $repoUrl);
-        exit;
-    }
-}
+// Non usare cookie di login per saltare OAuth: un cookie contenente solo uno
+// username non dimostra l'identità GitHub e impedirebbe di riconoscere il
+// gestore o un co-docente prima del redirect alla lista repository.
 
 if (isset($_GET['logout'])) {
     $github->logout();
-    setcookie('github_student_login', '', ['expires' => time() - 3600, 'path' => '/']);
     $q = $code !== '' ? '?code=' . urlencode($code) : '?assignment=' . urlencode($slug);
     header('Location: accept_assignment.php' . $q);
     exit;
@@ -206,28 +199,21 @@ if ($github->isAuthenticated() && $error === null) {
     try {
         $user = $github->getUser();
         $username = (string)($user['login'] ?? '');
-        setcookie('github_student_login', $username, ['expires' => time() + 2592000, 'path' => '/', 'httponly' => true, 'samesite' => 'Lax']);
-
-        // Il login del gestore viene salvato per i nuovi assignment. Gli
-        // assignment precedenti al campo manager_login usano il fallback del
-        // token docente solo dopo che il normale matching studente non riesce.
         $githubUserId = trim((string)($user['id'] ?? ''));
         $assignmentRole = GitHubAssignmentAccessService::resolveRole($username, $cfg, $githubUserId);
-        $repositoryUrls = null;
-        $loadRepositoryUrls = static function () use ($db, $testId): array {
-            $urls = [];
+
+        if (in_array($assignmentRole, [
+            GitHubAssignmentAccessService::ROLE_MANAGER,
+            GitHubAssignmentAccessService::ROLE_COLLABORATOR,
+        ], true)) {
+            $repositoryUrls = [];
             foreach ($db->findWhere('GITHUB_ASSIGNMENT_STUDENT_LINKS', ['id_assignment' => $testId]) as $assignmentLink) {
                 if (is_array($assignmentLink)) {
-                    $urls[] = (string)($assignmentLink['student_repository_url'] ?? '');
+                    $repositoryUrls[] = (string)($assignmentLink['student_repository_url'] ?? '');
                 }
             }
-            return $urls;
-        };
-
-        if ($assignmentRole !== null) {
-            $repositoryUrls = $loadRepositoryUrls();
             $teacherRepositoriesUrl = GitHubAssignmentAccessService::teacherRepositoriesUrl($cfg, $repositoryUrls);
-            if ($teacherRepositoriesUrl === null) {
+            if ($teacherRepositoriesUrl === null || $teacherRepositoriesUrl === '') {
                 $error = 'Link docente non disponibile: configurazione GitHub dell\'assignment non valida.';
             } else {
                 header('Location: ' . $teacherRepositoriesUrl);
@@ -240,7 +226,6 @@ if ($github->isAuthenticated() && $error === null) {
             $ghEmails = array_values(array_filter(array_map(static fn($e) => strtolower(trim((string)($e['email'] ?? ''))), $emails)));
 
             $resolved = ($groupId !== '' && $ownerId !== '') ? resolve_group_emails($db, $config, $groupId, $ownerId) : [];
-            $legacyStudentEmailMissing = false;
 
             if ($code !== '') {
             // L'editor docente può impostare un'email esplicita per la riga
@@ -263,8 +248,6 @@ if ($github->isAuthenticated() && $error === null) {
                 // I link generici continuano invece a richiedere il roster.
                 if (!($code !== '' && $studentId !== '' && $resolved === [])) {
                     $error = 'Email studente non risolta (verifica i roster Google Classroom/ClasseViva del gruppo).';
-                } else {
-                    $legacyStudentEmailMissing = true;
                 }
             } elseif (!in_array($expectedEmail, $ghEmails, true)) {
                 $error = "La tua email GitHub non corrisponde a quella dell'assignment. Attesa: " . $expectedEmail . " | Nel tuo account GitHub: " . (empty($ghEmails) ? '(nessuna)' : implode(', ', $ghEmails)) . ".";
@@ -319,36 +302,6 @@ if ($github->isAuthenticated() && $error === null) {
             }
             }
 
-            // Per gli assignment legacy il manager_login non è ancora
-            // disponibile. Evitiamo una chiamata API aggiuntiva per gli
-            // studenti validi: interroghiamo il token docente solo quando il
-            // matching studente ha già escluso l'account corrente.
-            if ($assignmentRole === null
-                && ($error !== null || $legacyStudentEmailMissing)
-                && trim((string)($cfg['manager_login'] ?? '')) === ''
-                && $teacherToken !== '') {
-                try {
-                    $teacherIdentity = new GitHubIntegration($config);
-                    $teacherIdentity->setAccessToken($teacherToken);
-                    $legacyManager = $teacherIdentity->getUser();
-                    $legacyManagerLogin = (string)($legacyManager['login'] ?? '');
-                    $legacyManagerId = trim((string)($legacyManager['id'] ?? ''));
-                    if (($legacyManagerId !== '' && $githubUserId !== '' && hash_equals($legacyManagerId, $githubUserId))
-                        || ($legacyManagerLogin !== '' && strcasecmp($legacyManagerLogin, $username) === 0)) {
-                        $repositoryUrls ??= $loadRepositoryUrls();
-                        $legacyTeacherUrl = GitHubAssignmentAccessService::teacherRepositoriesUrl($cfg, $repositoryUrls);
-                        if ($legacyTeacherUrl === null) {
-                            $error = 'Link docente non disponibile: configurazione GitHub dell\'assignment non valida.';
-                        } else {
-                            header('Location: ' . $legacyTeacherUrl);
-                            exit;
-                        }
-                    }
-                } catch (Throwable $ignored) {
-                    // Un token legacy scaduto non deve bloccare il percorso studente.
-                }
-            }
-
             if ($link !== null && $error === null) {
             $repoUrl = trim((string)($link['student_repository_url'] ?? ''));
             if ($repoUrl === '') {
@@ -371,9 +324,10 @@ if ($github->isAuthenticated() && $error === null) {
                         $teacher = new GitHubIntegration($config);
                         $teacherAuthorized = false;
                         if ($teacherAuthMode === 'github_app') {
+                            $teacherFallbackToken = trim($teacherToken);
                             $teacherAuthorized = (new GitHubAuthorizationService(new GitHubAppTokenProvider()))
-                                ->configureAppToken($teacher, $teacherAppConfig);
-                            if (!$teacherAuthorized) {
+                                ->configureAppTokenWithFallback($teacher, $teacherAppConfig, $teacherFallbackToken);
+                            if (!$teacherAuthorized && $teacherFallbackToken === '') {
                                 $error = 'Configurazione GitHub App del docente non disponibile.';
                             }
                         } elseif ($teacherToken !== '') {

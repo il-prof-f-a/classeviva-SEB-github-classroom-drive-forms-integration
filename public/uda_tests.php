@@ -616,6 +616,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                     // limitata all'organizzazione e al prefisso comune dell'assignment.
                                     if ($piattaforma === 'github') {
                                         $ghCfg = json_decode((string)($test['github_config_json'] ?? '{}'), true);
+                                        // Il link studenti è sempre il router che autentica GitHub e
+                                        // distingue docente/co-docente da studente. Non riusare un
+                                        // eventuale URL storico errato (ad esempio il link docente).
+                                        $githubSlug = is_array($ghCfg) ? trim((string)($ghCfg['slug'] ?? '')) : '';
+                                        if ($githubSlug !== '' && preg_match('/^[A-Za-z0-9_.-]+$/', $githubSlug) === 1) {
+                                            $urlStudenti = app_url('public/accept_assignment.php')
+                                                . '?assignment=' . rawurlencode($githubSlug);
+                                        }
                                         $githubRepositoryUrls = [];
                                         foreach ($dbAdapter->findWhere('GITHUB_ASSIGNMENT_STUDENT_LINKS', [
                                             'id_assignment' => (string)($test['id_test'] ?? ''),

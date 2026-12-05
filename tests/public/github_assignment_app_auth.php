@@ -14,7 +14,8 @@ foreach ([
     'use App\\Core\\GitHubAuthorizationService;' => 'servizio autorizzazione App non importato',
     'use App\\Integration\\GitHubAppTokenProvider;' => 'provider token App non importato',
     '$githubManagement = $github;' => 'client gestione con fallback OAuth assente',
-    'configureAppToken($githubManagement' => 'client gestione non configurato con installation token',
+    'configureAppTokenWithFallback($githubManagement' => 'client gestione senza fallback OAuth centralizzato',
+    'runReadWithAppFallback' => 'catalogo ProjectV2 iniziale senza fallback App/OAuth centralizzato',
     '$github->getUser()' => 'OAuth non usato per identità docente',
     '$github->listOrganizations()' => 'OAuth non usato per lista organizzazioni',
     'new GitHubProjectService($github)' => 'Project V2 non mantiene l’identità OAuth',
@@ -23,7 +24,8 @@ foreach ([
     '$githubManagement->addCollaborator' => 'aggiunta collaboratori non spostata sul client gestione',
     '$githubManagement->deleteRepository' => 'cleanup repository non spostato sul client gestione',
     "'teacher_auth_mode' => \$teacherAuthMode" => 'modalità autenticazione assignment non persistita',
-    "'teacher_token' => \$teacherAuthMode === 'oauth_legacy'" => 'teacher_token non limitato al fallback legacy',
+    "'teacher_token' => \$oauthFallbackToken !== ''" => 'token OAuth docente non persistito come fallback App',
+    'EncryptionHelper::encrypt($oauthFallbackToken)' => 'fallback OAuth docente non cifrato prima della persistenza',
 ] as $needle => $message) {
     if (!str_contains($source, $needle)) {
         $failures[] = $message;

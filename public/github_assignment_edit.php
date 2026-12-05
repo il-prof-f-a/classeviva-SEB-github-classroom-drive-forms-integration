@@ -80,9 +80,10 @@ function github_assignment_edit_gateway(array $test, array $config): GitHubInteg
 
     if ($teacherAuthMode === 'github_app') {
         $appConfig = is_array($config['github_app'] ?? null) ? $config['github_app'] : [];
+        $fallbackToken = github_assignment_edit_token($test, $config);
         $configured = (new GitHubAuthorizationService(new GitHubAppTokenProvider()))
-            ->configureAppToken($githubApi, $appConfig);
-        if (!$configured) {
+            ->configureAppTokenWithFallback($githubApi, $appConfig, $fallbackToken);
+        if (!$configured && $fallbackToken === '') {
             throw new RuntimeException('Configurazione GitHub App del docente non disponibile.');
         }
         return $githubApi;

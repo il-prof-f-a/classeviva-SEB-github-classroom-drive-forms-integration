@@ -49,4 +49,81 @@ final class GitHubAuthorizationService
         $github->setAccessToken($token);
         return true;
     }
+
+    /**
+     * Prova la GitHub App e, se il preflight fallisce, ripristina il token
+     * OAuth docente già disponibile per la richiesta corrente.
+     *
+     * Il token di fallback non viene mai persistito da questo metodo.
+     *
+     * @param array<string,mixed> $appConfig
+     */
+    public function configureAppTokenWithFallback(
+        GitHubIntegration $github,
+        array $appConfig,
+        ?string $fallbackToken
+    ): bool {
+        $fallbackToken = trim((string)$fallbackToken);
+        try {
+            if ($this->configureAppToken($github, $appConfig)) {
+                return true;
+            }
+        } catch (\Throwable $appException) {
+            if ($fallbackToken === '') {
+                throw $appException;
+            }
+        }
+
+        if ($fallbackToken !== '') {
+            $github->setAccessToken($fallbackToken);
+        }
+        return false;
+    }
+
+    /**
+     * Esegue una lettura con App-first e un solo fallback OAuth.
+     *
+     * Il retry è intenzionalmente limitato alle operazioni passate dal
+     * chiamante come letture: non deve essere usato per mutazioni che possono
+     * aver prodotto effetti prima di restituire un errore o un timeout.
+     *
+     * @template TResult
+     * @param array<string,mixed> $appConfig
+     * @param callable(GitHubIntegration):TResult $operation
+     * @return TResult
+     */
+    public function runReadWithAppFallback(
+        GitHubIntegration $github,
+        array $appConfig,
+        ?string $fallbackToken,
+        callable $operation
+    ): mixed {
+        $fallbackToken = trim((string)$fallbackToken);
+        $appException = null;
+
+        try {
+            if ($this->configureAppToken($github, $appConfig)) {
+                try {
+                    return $operation($github);
+                } catch (\Throwable $readException) {
+                    if ($fallbackToken === '') {
+                        throw $readException;
+                    }
+                    $appException = $readException;
+                }
+            }
+        } catch (\Throwable $setupException) {
+            $appException = $setupException;
+        }
+
+        if ($fallbackToken !== '') {
+            $github->setAccessToken($fallbackToken);
+            return $operation($github);
+        }
+
+        if ($appException !== null) {
+            throw $appException;
+        }
+        throw new \RuntimeException('Nessuna autorizzazione GitHub disponibile.');
+    }
 }

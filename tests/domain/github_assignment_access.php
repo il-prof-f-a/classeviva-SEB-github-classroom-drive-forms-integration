@@ -31,6 +31,16 @@ if (GitHubAssignmentAccessService::resolveRole('nuovo-login-manager', $config, '
 if (GitHubAssignmentAccessService::resolveRole('Co-Docente_1', $config, '67890') !== GitHubAssignmentAccessService::ROLE_COLLABORATOR) {
     $failures[] = 'il co-docente non è stato riconosciuto';
 }
+$legacyCaseMapConfig = [
+    'collaborators' => ['Co-Docente_1'],
+    'collaborator_id_map' => ['  Co-Docente_1  ' => '67890'],
+];
+if (GitHubAssignmentAccessService::resolveRole('co-docente_1', $legacyCaseMapConfig, '67890') !== GitHubAssignmentAccessService::ROLE_COLLABORATOR) {
+    $failures[] = 'la mappa legacy login/ID del co-docente non è stata normalizzata';
+}
+if (GitHubAssignmentAccessService::resolveRole('login-cambiato', $legacyCaseMapConfig, '67890') !== GitHubAssignmentAccessService::ROLE_COLLABORATOR) {
+    $failures[] = 'il co-docente non è stato riconosciuto dal suo ID presente nella mappa legacy';
+}
 if (GitHubAssignmentAccessService::resolveRole('nuovo-login-codocente', $config, '67890') !== GitHubAssignmentAccessService::ROLE_COLLABORATOR) {
     $failures[] = 'il co-docente non è stato riconosciuto dal suo ID GitHub stabile';
 }
@@ -50,6 +60,24 @@ if (GitHubAssignmentAccessService::resolveRole('utente-estraneo', $config) !== n
 }
 if (GitHubAssignmentAccessService::resolveRole('', $config) !== null) {
     $failures[] = 'un login vuoto è stato autorizzato';
+}
+
+$acceptedStudentLink = [
+    'github_username' => 'mariorossi-crypto',
+    'student_repository_url' => 'https://github.com/uda-org/test-stud-123456',
+];
+if (!method_exists(GitHubAssignmentAccessService::class, 'matchesAcceptedStudent')) {
+    $failures[] = 'manca il riconoscimento esplicito dello studente GitHub già accettato';
+} else {
+    if (!GitHubAssignmentAccessService::matchesAcceptedStudent($acceptedStudentLink, 'MarioRossi-Crypto')) {
+        $failures[] = 'lo studente GitHub già accettato non è stato riconosciuto';
+    }
+    if (GitHubAssignmentAccessService::matchesAcceptedStudent($acceptedStudentLink, 'altro-account')) {
+        $failures[] = 'un account GitHub diverso è stato riconosciuto come studente accettato';
+    }
+    if (GitHubAssignmentAccessService::matchesAcceptedStudent(['github_username' => ''], 'mariorossi-crypto')) {
+        $failures[] = 'un mapping studente senza username GitHub è stato riconosciuto';
+    }
 }
 
 $teacherUrl = GitHubAssignmentAccessService::teacherRepositoriesUrl($config);

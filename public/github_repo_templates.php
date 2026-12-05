@@ -7,9 +7,11 @@
 require_once '../bootstrap.php';
 
 use App\Core\Database\DatabaseFactory;
+use App\Core\GitHubAuthorizationService;
 use App\Core\Security\Authorization;
 use App\Core\Security\Csrf;
 use App\Core\Security\PublicError;
+use App\Integration\GitHubAppTokenProvider;
 use App\Integration\GitHubIntegration;
 
 $pageTitle = "Gestione Repository Template";
@@ -141,15 +143,27 @@ $githubOrganizations = [];
 if ($github->isAuthenticated()) {
     try {
         $githubOrganizations = (array)$github->listOrganizations();
-        foreach ($githubOrganizations as $organization) {
-            $org = trim((string)($organization['login'] ?? ''));
-            if ($org === '') {
-                continue;
-            }
-            foreach ($github->listOrganizationProjectTemplates($org) as $project) {
-                $projectTemplates[] = $project;
-            }
-        }
+        $projectGateway = new GitHubIntegration($config);
+        $oauthFallbackToken = trim((string)($_SESSION['github_access_token'] ?? ''));
+        $projectTemplates = (new GitHubAuthorizationService(new GitHubAppTokenProvider()))
+            ->runReadWithAppFallback(
+                $projectGateway,
+                is_array($config['github_app'] ?? null) ? $config['github_app'] : [],
+                $oauthFallbackToken,
+                static function (GitHubIntegration $client) use ($githubOrganizations): array {
+                    $projects = [];
+                    foreach ($githubOrganizations as $organization) {
+                        $org = trim((string)($organization['login'] ?? ''));
+                        if ($org === '') {
+                            continue;
+                        }
+                        foreach ($client->listOrganizationProjectTemplates($org) as $project) {
+                            $projects[] = $project;
+                        }
+                    }
+                    return $projects;
+                }
+            );
     } catch (Throwable $exception) {
         $projectTemplateError = PublicError::message($exception, 'github project templates page');
     }

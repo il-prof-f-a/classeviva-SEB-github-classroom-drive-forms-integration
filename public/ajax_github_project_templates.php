@@ -7,7 +7,9 @@ require_once __DIR__ . '/../bootstrap.php';
 
 use App\Core\Security\Authorization;
 use App\Core\Security\Csrf;
+use App\Core\GitHubAuthorizationService;
 use App\Core\Security\PublicError;
+use App\Integration\GitHubAppTokenProvider;
 use App\Integration\GitHubIntegration;
 
 header('Content-Type: application/json; charset=utf-8');
@@ -47,7 +49,15 @@ try {
         $json(['ok' => false, 'error' => 'Organizzazione GitHub non disponibile per l’utente autenticato.'], 403);
     }
 
-    $json(['ok' => true, 'projects' => $github->listOrganizationProjectTemplates($org)]);
+    $projectGateway = new GitHubIntegration($config);
+    $projects = (new GitHubAuthorizationService(new GitHubAppTokenProvider()))
+        ->runReadWithAppFallback(
+            $projectGateway,
+            is_array($config['github_app'] ?? null) ? $config['github_app'] : [],
+            trim((string)($_SESSION['github_access_token'] ?? '')),
+            static fn(GitHubIntegration $client): array => $client->listOrganizationProjectTemplates($org)
+        );
+    $json(['ok' => true, 'projects' => $projects]);
 } catch (Throwable $exception) {
     $json([
         'ok' => false,

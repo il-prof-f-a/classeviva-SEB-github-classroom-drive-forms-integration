@@ -37,6 +37,7 @@ $csrfToken = Csrf::token($_SESSION);
 
 $github = new GitHubIntegration($config);
 $github->loadTokenFromSession();
+$oauthFallbackToken = trim((string)($_SESSION['github_access_token'] ?? ''));
 $githubManagement = $github;
 $githubAppConfigured = false;
 if (!empty($config['github_app'] ?? [])) {
@@ -118,7 +119,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'delete_assignment') {
             if (!empty($config['github_app'] ?? [])) {
                 $githubAppConfigured = (new GitHubAuthorizationService(new GitHubAppTokenProvider()))
-                    ->configureAppToken($githubManagement, (array)$config['github_app']);
+                    ->configureAppTokenWithFallback($githubManagement, (array)$config['github_app'], $oauthFallbackToken);
                 if (!$githubAppConfigured) {
                     $githubManagement = $github;
                 }
@@ -126,23 +127,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $managementAuthenticated = $githubAppConfigured || $ghAuthed;
             // 1) Elimina le repository create per questo assignment (per prefisso).
             $deletedRepos = 0;
-            if ($managementAuthenticated && $org !== '' && $prefix !== '') {
-                try {
-                    foreach ($githubManagement->listOrgRepositories($org) as $repo) {
-                        $name = (string)($repo['name'] ?? '');
-                        if ($name === '' || strpos($name, $prefix) !== 0) {
-                            continue;
-                        }
-                        try {
-                            $githubManagement->deleteRepository($org, $name);
-                            $deletedRepos++;
-                        } catch (Throwable $e) {
-                            // continua
-                        }
+            if (!$managementAuthenticated || $org === '' || $prefix === '') {
+                throw new Exception('Impossibile eliminare le repository GitHub dell’assignment.');
+            }
+            try {
+                foreach ($githubManagement->listOrgRepositories($org) as $repo) {
+                    $name = (string)($repo['name'] ?? '');
+                    if ($name === '' || strpos($name, $prefix) !== 0) {
+                        continue;
                     }
-                } catch (Throwable $e) {
-                    // continua: la cancellazione delle righe procede comunque
+                    $githubManagement->deleteRepository($org, $name);
+                    $deletedRepos++;
                 }
+            } catch (Throwable $e) {
+                throw new Exception('Impossibile eliminare le repository GitHub dell’assignment.', 0, $e);
             }
             // 2) Elimina i link studente.
             foreach ($db->findWhere('GITHUB_ASSIGNMENT_STUDENT_LINKS', ['id_assignment' => $testId]) as $link) {
