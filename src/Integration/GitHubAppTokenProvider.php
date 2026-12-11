@@ -34,7 +34,7 @@ final class GitHubAppTokenProvider
     /**
      * @return array{token:string,expires_at:string,permissions:array<string,mixed>}
      */
-    public function createInstallationToken(GitHubAppConfig $config): array
+    public function createInstallationToken(GitHubAppConfig $config, ?string $organization = null): array
     {
         if (!$config->isEnabled()) {
             throw new RuntimeException('GitHub App disabilitata.');
@@ -51,15 +51,30 @@ final class GitHubAppTokenProvider
             throw new RuntimeException('Impossibile firmare il JWT della GitHub App.', 0, $e);
         }
 
-        $url = 'https://api.github.com/app/installations/'
-            . rawurlencode($config->installationId())
-            . '/access_tokens';
-        $response = ($this->transport)('POST', $url, [
+        $headers = [
             'Authorization' => 'Bearer ' . $jwt,
             'Accept' => 'application/vnd.github+json',
             'X-GitHub-Api-Version' => '2022-11-28',
             'User-Agent' => 'Sistema-UDA-PHP',
-        ], null);
+        ];
+        if ($organization !== null) {
+            if (preg_match('/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/D', $organization) !== 1) {
+                throw new RuntimeException('Organizzazione GitHub non valida.');
+            }
+            $organizationUrl = 'https://api.github.com/orgs/' . rawurlencode($organization) . '/installation';
+            $installation = ($this->transport)('GET', $organizationUrl, $headers, null);
+            $installationData = json_decode((string)($installation['body'] ?? ''), true);
+            if ((int)($installation['status'] ?? 0) !== 200
+                || (string)($installationData['id'] ?? '') !== $config->installationId()
+                || !empty($installationData['suspended_at'])) {
+                throw new RuntimeException('La GitHub App configurata non è attiva nell’organizzazione selezionata.');
+            }
+        }
+
+        $url = 'https://api.github.com/app/installations/'
+            . rawurlencode($config->installationId())
+            . '/access_tokens';
+        $response = ($this->transport)('POST', $url, $headers, null);
 
         $status = (int)($response['status'] ?? 0);
         $payload = json_decode((string)($response['body'] ?? ''), true);

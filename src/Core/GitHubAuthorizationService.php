@@ -33,20 +33,28 @@ final class GitHubAuthorizationService
      * un'eccezione e non attiva fallback impliciti.
      *
      * @param array<string,mixed> $appConfig
+     * @param (callable(GitHubIntegration, array<string,mixed>):void)|null $preflight
      */
-    public function configureAppToken(GitHubIntegration $github, array $appConfig): bool
-    {
+    public function configureAppToken(
+        GitHubIntegration $github,
+        array $appConfig,
+        ?callable $preflight = null,
+        ?string $organization = null
+    ): bool {
         $config = GitHubAppConfig::fromArray($appConfig);
         if ($config === null || !$config->isEnabled()) {
             return false;
         }
 
-        $tokenData = $this->tokenProvider->createInstallationToken($config);
+        $tokenData = $this->tokenProvider->createInstallationToken($config, $organization);
         $token = trim((string)($tokenData['token'] ?? ''));
         if ($token === '') {
             throw new \RuntimeException('GitHub App non ha restituito un token di installazione.');
         }
         $github->setAccessToken($token);
+        if ($preflight !== null) {
+            $preflight($github, $tokenData['permissions']);
+        }
         return true;
     }
 
@@ -57,15 +65,18 @@ final class GitHubAuthorizationService
      * Il token di fallback non viene mai persistito da questo metodo.
      *
      * @param array<string,mixed> $appConfig
+     * @param (callable(GitHubIntegration, array<string,mixed>):void)|null $preflight Controllo di sola lettura
      */
     public function configureAppTokenWithFallback(
         GitHubIntegration $github,
         array $appConfig,
-        ?string $fallbackToken
+        ?string $fallbackToken,
+        ?callable $preflight = null,
+        ?string $organization = null
     ): bool {
         $fallbackToken = trim((string)$fallbackToken);
         try {
-            if ($this->configureAppToken($github, $appConfig)) {
+            if ($this->configureAppToken($github, $appConfig, $preflight, $organization)) {
                 return true;
             }
         } catch (\Throwable $appException) {

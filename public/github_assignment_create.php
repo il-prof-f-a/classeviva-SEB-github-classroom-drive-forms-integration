@@ -388,13 +388,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($action === 'create') {
             if (empty($formData)) throw new Exception('Dati mancanti. Ricomincia dalla selezione.');
             if (!$ghAuthed) throw new Exception('Autorizza GitHub prima di creare gli assignment.');
-            if (!empty($config['github_app'] ?? [])) {
-                $githubAppConfigured = (new GitHubAuthorizationService(new GitHubAppTokenProvider()))
-                    ->configureAppTokenWithFallback($githubManagement, (array)$config['github_app'], $oauthFallbackToken);
-                if (!$githubAppConfigured) {
-                    $githubManagement = $github;
-                }
-            }
             if ($requiresClasseVivaForGroups) {
                 ClasseVivaTokenGuard::requireToken($config);
             }
@@ -493,10 +486,35 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // il pattern completo resta invece disponibile per le repository.
             $sharedName = $nameService->expandSharedName($name, $baseNameContext);
 
-            // GitHub consente POST /generate solo per repository marcati
-            // esplicitamente come "Template repository". Verifichiamo prima
-            // del batch per non creare assignment con link studenti vuoti.
-            $sourceRepository = $githubManagement->getRepository($tOwner, $tRepo);
+            // Scegli la credenziale prima di /generate, che può lasciare una repo vuota anche in caso di errore.
+            $sourceRepository = null;
+            if (!empty($config['github_app'] ?? [])) {
+                $githubAppConfigured = (new GitHubAuthorizationService(new GitHubAppTokenProvider()))
+                    ->configureAppTokenWithFallback(
+                        $githubManagement,
+                        (array)$config['github_app'],
+                        $oauthFallbackToken,
+                        static function (GitHubIntegration $client, array $permissions) use ($tOwner, $tRepo, &$sourceRepository): void {
+                            if (!in_array($permissions['contents'] ?? '', ['read', 'write'], true)
+                                || ($permissions['administration'] ?? '') !== 'write') {
+                                throw new RuntimeException('Permessi GitHub App insufficienti per creare e gestire le repository.');
+                            }
+                            $repository = $client->getRepository($tOwner, $tRepo);
+                            if (!empty($repository['is_template'])) {
+                                $branch = trim((string)($repository['default_branch'] ?? ''));
+                                if ($branch === '' || empty($client->getBranch($tOwner, $tRepo, $branch)['commit']['sha'])) {
+                                    throw new RuntimeException('Branch del repository template non leggibile dalla GitHub App.');
+                                }
+                            }
+                            $sourceRepository = $repository;
+                        },
+                        organization: $org
+                    );
+                if (!$githubAppConfigured) {
+                    $githubManagement = $github;
+                }
+            }
+            $sourceRepository ??= $githubManagement->getRepository($tOwner, $tRepo);
             if (empty($sourceRepository['is_template'])) {
                 throw new Exception(
                     'Il repository sorgente non è configurato come template GitHub. '

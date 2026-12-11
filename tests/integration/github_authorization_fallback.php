@@ -44,7 +44,10 @@ $tokenOf = static function (GitHubIntegration $github): string {
 $appProvider = new GitHubAppTokenProvider(
     static fn(string $method, string $url, array $headers, ?string $body): array => [
         'status' => 201,
-        'body' => json_encode(['token' => 'app-token'], JSON_THROW_ON_ERROR),
+        'body' => json_encode([
+            'token' => 'app-token',
+            'permissions' => ['contents' => 'read', 'administration' => 'write'],
+        ], JSON_THROW_ON_ERROR),
     ],
     static fn(): int => 1700000000
 );
@@ -59,6 +62,29 @@ $appGateway = new GitHubIntegration([]);
 if ($service->configureAppTokenWithFallback($appGateway, $config, 'oauth-token') !== true
     || $tokenOf($appGateway) !== 'app-token') {
     $failures[] = 'configurazione App valida non deve usare OAuth';
+}
+
+$preflightCalls = 0;
+$preflight = static function (GitHubIntegration $gateway, array $permissions) use (&$preflightCalls, $tokenOf): void {
+    $preflightCalls++;
+    if ($tokenOf($gateway) !== 'app-token' || ($permissions['contents'] ?? '') !== 'read') {
+        throw new LogicException('Il controllo non riceve il token App e i suoi permessi.');
+    }
+};
+$preflightGateway = new GitHubIntegration([]);
+if ($service->configureAppTokenWithFallback($preflightGateway, $config, 'oauth-token', $preflight) !== true
+    || $preflightCalls !== 1 || $tokenOf($preflightGateway) !== 'app-token') {
+    $failures[] = 'il controllo riuscito deve precedere la scelta del token App';
+}
+
+$deniedGateway = new GitHubIntegration([]);
+$denyTemplateRead = static function (GitHubIntegration $gateway, array $permissions) use ($preflight): void {
+    $preflight($gateway, $permissions);
+    throw new RuntimeException('GitHub rifiuta la lettura del branch del template');
+};
+if ($service->configureAppTokenWithFallback($deniedGateway, $config, 'oauth-token', $denyTemplateRead) !== false
+    || $preflightCalls !== 2 || $tokenOf($deniedGateway) !== 'oauth-token') {
+    $failures[] = 'il controllo App fallito deve selezionare OAuth prima di qualsiasi mutazione';
 }
 
 $invalidGateway = new GitHubIntegration([]);

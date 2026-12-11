@@ -53,6 +53,34 @@ if (($result['token'] ?? '') !== $installationToken) {
 if (($captured['method'] ?? '') !== 'POST' || ($captured['url'] ?? '') !== 'https://api.github.com/app/installations/987654/access_tokens') {
     $failures[] = 'endpoint o metodo token App errato';
 }
+$organizationCalls = [];
+$organizationInstallationId = 987654;
+$organizationProvider = new GitHubAppTokenProvider(
+    static function (string $method, string $url, array $headers, ?string $body) use (&$organizationCalls, &$organizationInstallationId, $transport): array {
+        $organizationCalls[] = $method . ' ' . $url;
+        if ($method === 'GET') {
+            return ['status' => 200, 'body' => json_encode(['id' => $organizationInstallationId], JSON_THROW_ON_ERROR)];
+        }
+        return $transport($method, $url, $headers, $body);
+    },
+    static fn(): int => $now
+);
+$orgLookup = 'GET https://api.github.com/orgs/test-org/installation';
+$tokenRequest = 'POST https://api.github.com/app/installations/987654/access_tokens';
+if ($organizationProvider->createInstallationToken($config, 'test-org')['token'] !== $installationToken
+    || $organizationCalls !== [$orgLookup, $tokenRequest]) {
+    $failures[] = 'il provider deve verificare l’organizzazione prima di richiedere il token';
+}
+$organizationCalls = [];
+$organizationInstallationId = 111222;
+try {
+    $organizationProvider->createInstallationToken($config, 'test-org');
+    $failures[] = 'il provider ha accettato un’installazione diversa da quella configurata';
+} catch (RuntimeException) {
+    if ($organizationCalls !== [$orgLookup]) {
+        $failures[] = 'installazione diversa: non deve partire la richiesta del token';
+    }
+}
 $authorization = (string)($captured['headers']['Authorization'] ?? '');
 if (!str_starts_with($authorization, 'Bearer ')) {
     $failures[] = 'header Authorization mancante';

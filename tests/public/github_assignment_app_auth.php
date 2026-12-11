@@ -14,7 +14,7 @@ foreach ([
     'use App\\Core\\GitHubAuthorizationService;' => 'servizio autorizzazione App non importato',
     'use App\\Integration\\GitHubAppTokenProvider;' => 'provider token App non importato',
     '$githubManagement = $github;' => 'client gestione con fallback OAuth assente',
-    'configureAppTokenWithFallback($githubManagement' => 'client gestione senza fallback OAuth centralizzato',
+    '->configureAppTokenWithFallback(' => 'client gestione senza fallback OAuth centralizzato',
     'runReadWithAppFallback' => 'catalogo ProjectV2 iniziale senza fallback App/OAuth centralizzato',
     '$github->getUser()' => 'OAuth non usato per identità docente',
     '$github->listOrganizations()' => 'OAuth non usato per lista organizzazioni',
@@ -40,6 +40,14 @@ if (!str_contains($source, "if (!empty(\$config['github_app'] ?? []))")) {
 }
 if (!preg_match('/if\s*\(!\$githubAppConfigured\)\s*\{\s*\$githubManagement\s*=\s*\$github;\s*\}/', $source)) {
     $failures[] = 'App disabilitata senza fallback al client OAuth';
+}
+$preflightPosition = strpos($source, '->configureAppTokenWithFallback(');
+$generatePosition = strpos($source, '$githubManagement->createRepositoryFromTemplate');
+if ($preflightPosition === false || $generatePosition === false || $preflightPosition >= $generatePosition
+    || !str_contains($source, '$client->getBranch($tOwner, $tRepo, $branch)')
+    || !str_contains($source, "\$permissions['contents']")
+    || !str_contains($source, "\$permissions['administration']")) {
+    $failures[] = 'permessi e lettura branch della GitHub App devono essere verificati prima di generare';
 }
 
 if ($failures !== []) {
