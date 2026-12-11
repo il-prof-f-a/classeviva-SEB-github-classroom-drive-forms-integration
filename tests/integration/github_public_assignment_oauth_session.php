@@ -68,6 +68,11 @@ $check(
     'il link pubblico non forza una nuova identità OAuth quando inizia un nuovo accesso'
 );
 $check(
+    str_contains($accept, "if ((\$_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && !\$oauthResume")
+        && str_contains($accept, "Csrf::assertValid(\$_SESSION, \$_POST['csrf_token'] ?? null)"),
+    'il reset OAuth deve valere soltanto per una nuova apertura GET e preservare il POST protetto di accettazione'
+);
+$check(
     str_contains($callback, 'PUBLIC_ASSIGNMENT_SESSION_KEY')
         && str_contains($callback, 'github_public_assignment_oauth_state')
         && str_contains($callback, "\$_SESSION['github_user']"),

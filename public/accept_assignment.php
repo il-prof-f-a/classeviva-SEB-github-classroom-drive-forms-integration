@@ -192,10 +192,9 @@ if (isset($_GET['logout'])) {
     exit;
 }
 
-// Ogni apertura del link pubblico deve partire dall'account GitHub scelto per
-// questo assignment. Il token del portale e un token pubblico precedente non
-// possono determinare il redirect: il callback rientra con oauth=complete.
-if (!$oauthResume && ($code !== '' || $slug !== '')) {
+// Una nuova apertura del link richiede la scelta dell'account GitHub.
+// Il callback rientra con oauth=complete e il POST di accettazione usa quella sessione.
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'GET' && !$oauthResume && ($code !== '' || $slug !== '')) {
     $github->logout(GitHubIntegration::PUBLIC_ASSIGNMENT_SESSION_KEY);
     unset(
         $_SESSION['github_public_assignment_user'],
